@@ -39,6 +39,9 @@ const LEAD_IN_MS = 1800;
 const PERFECT_MS = 50;
 const GOOD_MS = 110;
 const MISS_PRESS_MS = 165;
+// Typical browser audio output latency; the game clock is pulled slightly
+// behind the audio element's currentTime so arrows line up with what is heard.
+const AUDIO_OUTPUT_LATENCY_MS = 40;
 
 const LANE_KEYS = ['A / ←', 'S / ↓', 'W / ↑', 'D / →'] as const;
 const LANE_TEXTURES = ['arrow-left', 'arrow-down', 'arrow-up', 'arrow-right'] as const;
@@ -50,17 +53,18 @@ const POSE_LABELS: Record<LaneIndex, string> = {
   3: 'GELEK KANAN',
 };
 
+// Emergency chart used only if the JSON beatmap cannot be loaded. Timestamps
+// follow the same 95 BPM / 8th-note grid measured from tariGelombang.mp3.
 const FALLBACK_BEATMAP: TariBeatmap = {
-  bpm: 112,
-  durationMs: 26000,
-  notes: Array.from({ length: 44 }, (_, i) => {
-    const pattern: LaneIndex[] = [0, 2, 3, 1, 0, 1, 2, 3];
-    const pitches = [0, 2, 3, 4, 2, 1, 3, 5];
+  bpm: 95,
+  durationMs: 41000,
+  notes: Array.from({ length: 64 }, (_, i) => {
+    const pattern: LaneIndex[] = [0, 2, 3, 1];
     const lane = pattern[i % pattern.length];
     return {
-      timeMs: 1200 + i * 536,
+      timeMs: 568 + i * 631.6,
       lane,
-      pitch: pitches[i % pitches.length],
+      pitch: [0, 2, 3, 5][lane],
       accent: i % 4 === 0,
     };
   }),
@@ -72,6 +76,9 @@ export class TariGelombangScene extends Phaser.Scene {
 
   private songTimeMs = -LEAD_IN_MS;
   private nextGandangTimeMs = 0;
+  private trackState: 'COUNTDOWN' | 'WAITING_TRACK' | 'TRACK' | 'FALLBACK' = 'COUNTDOWN';
+  private trackWaitMs = 0;
+  private lastPulseIdx = -1;
 
   private score = 0;
   private combo = 0;
@@ -119,8 +126,8 @@ export class TariGelombangScene extends Phaser.Scene {
     const cached = this.cache.json.get('tari-beatmap') as TariBeatmap | undefined;
     if (cached && Array.isArray(cached.notes) && cached.notes.length > 0) {
       this.beatmap = {
-        bpm: cached.bpm || 112,
-        durationMs: cached.durationMs || 36000,
+        bpm: cached.bpm || 95,
+        durationMs: cached.durationMs || 41000,
         notes: [...cached.notes].sort((a, b) => a.timeMs - b.timeMs),
       };
     } else {
@@ -135,6 +142,9 @@ export class TariGelombangScene extends Phaser.Scene {
     this.bindInputs();
 
     this.nextGandangTimeMs = 0;
+    this.trackState = 'COUNTDOWN';
+    this.trackWaitMs = 0;
+    this.lastPulseIdx = -1;
   }
 
   private resetState(): void {
@@ -146,6 +156,9 @@ export class TariGelombangScene extends Phaser.Scene {
 
     this.songTimeMs = -LEAD_IN_MS;
     this.nextGandangTimeMs = 0;
+    this.trackState = 'COUNTDOWN';
+    this.trackWaitMs = 0;
+    this.lastPulseIdx = -1;
 
     this.score = 0;
     this.combo = 0;
@@ -797,11 +810,78 @@ export class TariGelombangScene extends Phaser.Scene {
     if (this.finished) return;
 
     const clampedDelta = Math.min(delta, 50);
-    this.songTimeMs += clampedDelta;
+
+    // ------------------------------------------------------------------
+    // 1. Clock: lock the arrow timeline to the real MP3 playback position.
+    //    The beatmap timestamps are measured from the start of the audio
+    //    file, so songTimeMs === audio.currentTime * 1000 while the track
+    //    plays. A synth fallback keeps the game playable if the asset
+    //    cannot be played (missing file / blocked autoplay).
+    // ------------------------------------------------------------------
+    if (this.trackState === 'COUNTDOWN') {
+      this.songTimeMs += clampedDelta;
+      if (this.songTimeMs >= 0) {
+        this.songTimeMs = 0;
+        audioEngine.startBgm('tari');
+        this.trackState = 'WAITING_TRACK';
+        this.trackWaitMs = 0;
+      }
+    } else if (this.trackState === 'WAITING_TRACK') {
+      this.trackWaitMs += clampedDelta;
+      const playbackMs = audioEngine.getBgmPlaybackMs();
+      if (playbackMs !== null && playbackMs > 0) {
+        this.trackState = 'TRACK';
+        this.songTimeMs = Math.max(0, playbackMs - AUDIO_OUTPUT_LATENCY_MS);
+      } else if (
+        playbackMs === null ||
+        (this.trackWaitMs >= 1500 && !audioEngine.isBgmPlaying()) ||
+        this.trackWaitMs >= 8000
+      ) {
+        // Real track unavailable, blocked by autoplay or never started:
+        // fall back to synthesized talempong + gandang so the mini-game
+        // still works.
+        audioEngine.stopBgm();
+        this.trackState = 'FALLBACK';
+        this.songTimeMs = 0;
+        this.nextGandangTimeMs = 0;
+      }
+    } else if (this.trackState === 'TRACK') {
+      const playbackMs = audioEngine.getBgmPlaybackMs();
+      if (playbackMs === null) {
+        this.trackState = 'FALLBACK';
+      } else if (!audioEngine.isBgmPlaying()) {
+        // Audio paused / suspended mid-song (browser throttling, blocked
+        // autoplay, device change). Give it a moment, then fall back to the
+        // synth so the chart never freezes in place.
+        this.trackWaitMs += clampedDelta;
+        if (this.trackWaitMs >= 1200) {
+          audioEngine.stopBgm();
+          this.trackState = 'FALLBACK';
+          this.nextGandangTimeMs = this.songTimeMs;
+        }
+      } else {
+        this.trackWaitMs = 0;
+        // Advance smoothly between audio clock samples, then gently pull
+        // the local clock toward the true playback position.
+        const heardMs = Math.max(0, playbackMs - AUDIO_OUTPUT_LATENCY_MS);
+        this.songTimeMs += clampedDelta;
+        const drift = heardMs - this.songTimeMs;
+        if (Math.abs(drift) > 45) {
+          this.songTimeMs = heardMs;
+        } else {
+          this.songTimeMs += drift * 0.12;
+        }
+      }
+    } else {
+      // FALLBACK: synthesized accompaniment drives the timeline.
+      this.songTimeMs += clampedDelta;
+    }
+
     const ctxNow = audioEngine.getContextTime();
+    const useSynthAccompaniment = this.trackState === 'FALLBACK';
 
     // Update countdown text during lead-in
-    if (this.songTimeMs < 0) {
+    if (this.trackState === 'COUNTDOWN') {
       const secLeft = Math.ceil(Math.abs(this.songTimeMs) / 600);
       if (secLeft >= 3) this.countdownText.setText('3');
       else if (secLeft === 2) this.countdownText.setText('2');
@@ -813,27 +893,30 @@ export class TariGelombangScene extends Phaser.Scene {
       this.countdownText.setVisible(false);
     }
 
-    // Schedule Talempong notes & Gandang percussion slightly ahead
+    // Schedule synthesized Gandang / Talempong only when the MP3 is not
+    // available (with the real track the music itself is the metronome).
     const lookaheadMs = 150;
     const beatMs = 60000 / Math.max(60, this.beatmap.bpm);
     const halfBeatMs = beatMs / 2;
 
-    if (this.songTimeMs >= -lookaheadMs && this.nextGandangTimeMs <= this.beatmap.durationMs) {
-      while (this.nextGandangTimeMs <= this.songTimeMs + lookaheadMs) {
-        const beatIndex = Math.round(this.nextGandangTimeMs / halfBeatMs);
-        const accent = beatIndex % 4 === 0;
-        const delaySec = Math.max(0, (this.nextGandangTimeMs - this.songTimeMs) / 1000);
-        const when = ctxNow > 0 ? ctxNow + delaySec : undefined;
-        audioEngine.playGandangBeat(accent, when);
-        this.beatPulse = accent ? 1 : 0.45;
-        this.nextGandangTimeMs += halfBeatMs;
+    if (useSynthAccompaniment) {
+      if (this.songTimeMs >= -lookaheadMs && this.nextGandangTimeMs <= this.beatmap.durationMs) {
+        while (this.nextGandangTimeMs <= this.songTimeMs + lookaheadMs) {
+          const beatIndex = Math.round(this.nextGandangTimeMs / halfBeatMs);
+          const accent = beatIndex % 4 === 0;
+          const delaySec = Math.max(0, (this.nextGandangTimeMs - this.songTimeMs) / 1000);
+          const when = ctxNow > 0 ? ctxNow + delaySec : undefined;
+          audioEngine.playGandangBeat(accent, when);
+          this.beatPulse = accent ? 1 : 0.45;
+          this.nextGandangTimeMs += halfBeatMs;
+        }
       }
     }
 
-    // Update scrolling notes & schedule Talempong melody
+    // Update scrolling notes & (fallback only) schedule Talempong melody
     let allResolved = true;
     for (const note of this.notes) {
-      if (!note.audioScheduled && note.data.timeMs <= this.songTimeMs + lookaheadMs) {
+      if (useSynthAccompaniment && !note.audioScheduled && note.data.timeMs <= this.songTimeMs + lookaheadMs) {
         note.audioScheduled = true;
         const delaySec = Math.max(0, (note.data.timeMs - this.songTimeMs) / 1000);
         const when = ctxNow > 0 ? ctxNow + delaySec : undefined;
@@ -885,6 +968,33 @@ export class TariGelombangScene extends Phaser.Scene {
       }
     }
 
+    // Beat pulse driven by the music clock so the dancers bounce on every beat
+    // (both with the real MP3 and with the synthesized fallback).
+    if (this.songTimeMs >= 0) {
+      const pulseIdx = Math.floor(this.songTimeMs / beatMs);
+      if (pulseIdx !== this.lastPulseIdx) {
+        this.lastPulseIdx = pulseIdx;
+        const isDownbeat = pulseIdx % 4 === 0;
+        this.beatPulse = isDownbeat ? 1 : 0.45;
+        if (!useSynthAccompaniment && this.trackState === 'TRACK') {
+          // Subtle receptor shimmer on the beat to make the rhythm readable.
+          for (let lane = 0; lane < this.receptors.length; lane++) {
+            const rec = this.receptors[lane];
+            if (!rec) continue;
+            this.tweens.killTweensOf(rec);
+            rec.setScale(isDownbeat ? 1.1 : 1.05);
+            this.tweens.add({
+              targets: rec,
+              scaleX: 1,
+              scaleY: 1,
+              duration: 140,
+              ease: 'Quad.easeOut',
+            });
+          }
+        }
+      }
+    }
+
     if (this.beatPulse > 0) {
       this.beatPulse = Math.max(0, this.beatPulse - clampedDelta * 0.005);
     }
@@ -898,6 +1008,9 @@ export class TariGelombangScene extends Phaser.Scene {
   private finishGame(): void {
     if (this.finished) return;
     this.finished = true;
+    // The chart ends before the MP3 does — cut the track so the result
+    // overlay is not drowned by the rest of the song.
+    audioEngine.stopBgm();
 
     const accuracy = this.computeAccuracy();
     const won = accuracy >= 65;
@@ -944,7 +1057,7 @@ export class TariGelombangScene extends Phaser.Scene {
       `Akurasi      : ${accuracy}% (Target >= 65%)`,
       `Combo Maks   : ${this.maxCombo}`,
       `Perfect/Good/Miss : ${this.perfectCount} / ${this.goodCount} / ${this.missCount}`,
-      won ? 'Hadiah       : +Rp 1.500 & Rekor Tercatat!' : 'Tips         : Ikuti ketukan Talempong & Gandang!',
+      won ? 'Hadiah       : +Rp 1.500 & Rekor Tercatat!' : 'Tips         : Ikuti irama lagu Tari Gelombang!',
     ];
 
     const body = this.add
@@ -998,7 +1111,7 @@ export class TariGelombangScene extends Phaser.Scene {
       : `Latihan Tari Gelombang selesai (${accuracy}%). Coba lagi nanti!`;
 
     audioEngine.sfxInteract();
-    audioEngine.startBgm();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'tari_gelombang',
@@ -1011,7 +1124,7 @@ export class TariGelombangScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
-    audioEngine.startBgm();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();

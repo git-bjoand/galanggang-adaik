@@ -96,6 +96,10 @@ export class SurauScene extends Phaser.Scene {
       .setDepth(900)
       .setVisible(false);
 
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
+    });
+
     if (this.wakeReason === 'midnight_passout') {
       this.wakeReason = undefined;
       this.time.delayedCall(380, () => {
@@ -405,6 +409,7 @@ export class SurauScene extends Phaser.Scene {
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
+      audioEngine.setFootsteps(false);
       return;
     }
 
@@ -416,8 +421,12 @@ export class SurauScene extends Phaser.Scene {
     if (this.cursors.down.isDown || this.keyS.isDown) vy += 1;
 
     const moving = vx !== 0 || vy !== 0;
+    if (moving) {
+      audioEngine.unlock();
+    }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);
