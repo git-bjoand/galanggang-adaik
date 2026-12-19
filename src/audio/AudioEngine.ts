@@ -1,7 +1,11 @@
 // Minang pentatonic Talempong tuning (D5, E5, F#5, A5, B5, D6)
 const TALEMPONG_FREQS = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
 
-// Calm nagari BGM motif (step -> pitchIdx or null)
+// Background music track (served from public/assets/audio/bgm)
+const BGM_TRACK_URL = 'assets/audio/bgm/bansi.mp3';
+const BGM_TRACK_VOLUME = 0.38;
+
+// Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
 const BGM_MELODY: Array<number | null> = [
   0, null, 2, 3, 4, null, 3, 2,
   1, null, 2, 0, 3, null, 2, null,
@@ -19,6 +23,9 @@ export class AudioEngine {
   private bgmTimer: ReturnType<typeof setInterval> | null = null;
   private bgmStep = 0;
   private bgmRunning = false;
+  private bgmAudio: HTMLAudioElement | null = null;
+  private bgmWanted = false;
+  private bgmAudioFailed = false;
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -52,6 +59,10 @@ export class AudioEngine {
     if (ctx && ctx.state === 'suspended') {
       void ctx.resume();
     }
+    // Retry the background track after the first user gesture unlocks audio.
+    if (this.bgmWanted && this.bgmAudio && !this.bgmAudioFailed && this.bgmAudio.paused) {
+      this.tryPlayTrack();
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -62,6 +73,9 @@ export class AudioEngine {
         this.ctx.currentTime,
         0.02,
       );
+    }
+    if (this.bgmAudio) {
+      this.bgmAudio.volume = muted ? 0 : BGM_TRACK_VOLUME;
     }
   }
 
@@ -85,7 +99,52 @@ export class AudioEngine {
   }
 
   startBgm(): void {
-    if (this.bgmRunning) return;
+    this.bgmWanted = true;
+    if (this.bgmAudio && !this.bgmAudioFailed) {
+      if (this.bgmAudio.paused) {
+        this.tryPlayTrack();
+      }
+      return;
+    }
+    if (!this.bgmAudioFailed && typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+      const audio = new Audio(BGM_TRACK_URL);
+      audio.loop = true;
+      audio.preload = 'auto';
+      audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME;
+      audio.addEventListener('error', () => {
+        this.bgmAudioFailed = true;
+        this.bgmAudio = null;
+        if (this.bgmWanted) {
+          this.startProceduralBgm();
+        }
+      });
+      this.bgmAudio = audio;
+      this.tryPlayTrack();
+      return;
+    }
+    this.startProceduralBgm();
+  }
+
+  private tryPlayTrack(): void {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return;
+    const playPromise = audio.play();
+    if (playPromise) {
+      void playPromise
+        .then(() => {
+          // Real track is playing; stop the procedural fallback if it was running.
+          this.stopProceduralBgm();
+        })
+        .catch(() => {
+          // Autoplay may be blocked before a gesture; procedural fallback keeps audio alive.
+          this.startProceduralBgm();
+        });
+    }
+  }
+
+  private startProceduralBgm(): void {
+    if (this.bgmRunning || !this.bgmWanted) return;
+    if (this.bgmAudio && !this.bgmAudioFailed && !this.bgmAudio.paused) return;
     this.bgmRunning = true;
     const stepMs = 310; // Gentle ~97 BPM eighth-note pulse
     this.bgmTimer = setInterval(() => {
@@ -105,12 +164,25 @@ export class AudioEngine {
     }, stepMs);
   }
 
-  stopBgm(): void {
+  private stopProceduralBgm(): void {
     this.bgmRunning = false;
     if (this.bgmTimer !== null) {
       clearInterval(this.bgmTimer);
       this.bgmTimer = null;
     }
+  }
+
+  stopBgm(): void {
+    this.bgmWanted = false;
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      try {
+        this.bgmAudio.currentTime = 0;
+      } catch {
+        // Ignore reset errors before metadata is loaded.
+      }
+    }
+    this.stopProceduralBgm();
   }
 
   playTalempongNote(
