@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import shutil
+import sys
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
@@ -11,9 +13,11 @@ ROOT = Path(__file__).resolve().parent.parent
 OUT_ASSETS = ROOT / "public" / "assets"
 OUT_ANIM = OUT_ASSETS / "anim"
 OUT_OCCLUDERS = OUT_ASSETS / "occluders"
+OUT_CHARACTERS = OUT_ASSETS / "characters"
 OUT_ASSETS.mkdir(parents=True, exist_ok=True)
 OUT_ANIM.mkdir(parents=True, exist_ok=True)
 OUT_OCCLUDERS.mkdir(parents=True, exist_ok=True)
+OUT_CHARACTERS.mkdir(parents=True, exist_ok=True)
 
 
 def detect_bands(mask: np.ndarray, min_gap: int = 5, min_span: int = 20) -> list[tuple[int, int]]:
@@ -25,19 +29,27 @@ def detect_bands(mask: np.ndarray, min_gap: int = 5, min_span: int = 20) -> list
     return [(int(g[0]), int(g[-1])) for g in groups if (g[-1] - g[0] + 1) >= min_span]
 
 
-def prepare_character_sheet() -> None:
-    src = Image.open(ROOT / "rizal-mc.png").convert("RGBA")
+def build_character_sheet(
+    src_path: Path,
+    out_path: Path,
+    expected_rows: int = 5,
+    expected_cols: int = 6,
+) -> None:
+    src = Image.open(src_path).convert("RGBA")
     arr = np.array(src)
     alpha = arr[:, :, 3] > 10
 
     row_bands = detect_bands(alpha.any(axis=1))
     col_bands = detect_bands(alpha.any(axis=0))
-    if len(row_bands) != 4 or len(col_bands) != 6:
-        raise RuntimeError(f"Expected 4x6 sprite bands, got {len(row_bands)}x{len(col_bands)}")
+    if len(row_bands) != expected_rows or len(col_bands) != expected_cols:
+        raise RuntimeError(
+            f"{src_path}: expected {expected_rows}x{expected_cols} sprite bands, "
+            f"got {len(row_bands)}x{len(col_bands)}"
+        )
 
     cell_w, cell_h = 32, 48
     max_w, max_h = 30, 44
-    sheet = Image.new("RGBA", (cell_w * 6, cell_h * 4), (0, 0, 0, 0))
+    sheet = Image.new("RGBA", (cell_w * expected_cols, cell_h * expected_rows), (0, 0, 0, 0))
 
     for r, (y0, y1) in enumerate(row_bands):
         for c, (x0, x1) in enumerate(col_bands):
@@ -65,9 +77,29 @@ def prepare_character_sheet() -> None:
             dest_y = r * cell_h + (cell_h - 1 - nh)
             sheet.paste(clean, (dest_x, dest_y), clean)
 
-    out_path = OUT_ASSETS / "rizal-sheet.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     sheet.save(out_path)
     print(f"Saved {out_path} ({sheet.size})")
+
+
+def prepare_all_character_sheets() -> None:
+    char_root = ROOT / "assets" / "character"
+    sources = sorted(char_root.glob("*/ingame/*.png"))
+    if not sources:
+        raise RuntimeError(f"No character ingame sheets found under {char_root}")
+
+    for src_path in sources:
+        char_id = src_path.parent.parent.name
+        out_path = OUT_CHARACTERS / f"{char_id}-sheet.png"
+        build_character_sheet(src_path, out_path, expected_rows=5, expected_cols=6)
+        if char_id == "rizal":
+            legacy_out = OUT_ASSETS / "rizal-sheet.png"
+            shutil.copy2(out_path, legacy_out)
+            print(f"Synced legacy {legacy_out}")
+
+
+def prepare_character_sheet() -> None:
+    prepare_all_character_sheets()
 
 
 def dilate_mask(mask: np.ndarray, radius: int = 1) -> np.ndarray:
@@ -780,9 +812,10 @@ def generate_occluders(cleaned_map: Image.Image) -> None:
 
 if __name__ == "__main__":
     prepare_character_sheet()
-    cleaned_map = prepare_outdoor_map()
-    generate_flag_indo_sheet()
-    generate_marawa_sheets()
-    generate_waterwheel_sheet()
-    generate_waterfall_sheet()
-    generate_occluders(cleaned_map)
+    if "--characters-only" not in sys.argv:
+        cleaned_map = prepare_outdoor_map()
+        generate_flag_indo_sheet()
+        generate_marawa_sheets()
+        generate_waterwheel_sheet()
+        generate_waterfall_sheet()
+        generate_occluders(cleaned_map)

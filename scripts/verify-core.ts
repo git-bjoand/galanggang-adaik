@@ -20,6 +20,7 @@ import {
   type TiledCollisionMap,
 } from '../src/data/outdoorLayout';
 import { CULTURE_ENTRIES, getCultureEntry } from '../src/data/cultureData';
+import { CHARACTER_IDS } from '../src/data/characters';
 import {
   canSeeTarget,
   hasLineOfSight,
@@ -694,7 +695,12 @@ function readPngDimensions(filePath: string): { width: number; height: number } 
 
 runTest('assets/anim & spritesheets: valid PNG dimensions match PreloadScene frame configs', () => {
   const expectedSheets: Array<{ rel: string; width: number; height: number }> = [
-    { rel: 'public/assets/rizal-sheet.png', width: 32 * 6, height: 48 * 4 },
+    { rel: 'public/assets/rizal-sheet.png', width: 32 * 6, height: 48 * 5 },
+    ...CHARACTER_IDS.map((id) => ({
+      rel: `public/assets/characters/${id}-sheet.png`,
+      width: 32 * 6,
+      height: 48 * 5,
+    })),
     { rel: 'public/assets/anim/flag-indo.png', width: 44 * 8, height: 52 },
     { rel: 'public/assets/anim/marawa-left.png', width: 36 * 8, height: 80 },
     { rel: 'public/assets/anim/marawa-right.png', width: 36 * 8, height: 80 },
