@@ -3,10 +3,12 @@ import { gameState } from '../state/GameState';
 import { LANDMARKS } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
 import { DIALOGUES } from '../data/dialogues';
+import { canSleepAtSurau } from '../data/timeRules';
 
 interface SurauHotspot {
   id: 'sleep' | 'kitab' | 'silek_info' | 'exit';
   label: string;
+  getLabel?: () => string;
   x: number;
   y: number;
   radius: number;
@@ -325,6 +327,10 @@ export class SurauScene extends Phaser.Scene {
     this.hotspots.push({
       id: 'sleep',
       label: 'Tidur di Surau (Ganti Hari & Simpan)',
+      getLabel: () =>
+        canSleepAtSurau(gameState).allowed
+          ? 'Tidur di Surau (Ganti Hari & Simpan)'
+          : 'Tikar Tidur (Buka 18:30)',
       x: bedX,
       y: bedY,
       radius: 46,
@@ -451,7 +457,8 @@ export class SurauScene extends Phaser.Scene {
     this.nearestHotspot = best;
 
     if (best) {
-      this.promptText.setText(`[E] ${best.label}`);
+      const label = best.getLabel ? best.getLabel() : best.label;
+      this.promptText.setText(`[E] ${label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
       const px = Math.round(Phaser.Math.Clamp(best.x, 86, ROOM_W - 86));
       const py = Math.round(best.promptY ?? Math.max(14, best.y - 46));
@@ -487,6 +494,18 @@ export class SurauScene extends Phaser.Scene {
     if (h.id === 'exit') {
       this.exitToOutdoor();
     } else if (h.id === 'sleep') {
+      const sleepCheck = canSleepAtSurau(gameState);
+      if (!sleepCheck.allowed) {
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Mak Sati',
+          npcId: 'mak_sati',
+          npcExpression: 'neutral',
+          text:
+            sleepCheck.reason ??
+            'Belum waktunya tidur malam! Tidur di Surau baru bisa dilakukan mulai pukul 18:30.',
+        });
+        return;
+      }
       this.game.events.emit('ui:dialog', {
         speaker: 'Tikar Tidur Surau',
         text: 'Tidur hingga besok pagi? Stamina kembali 100%, padi di sawah bertumbuh, dan progres otomatis tersimpan.',
@@ -512,7 +531,7 @@ export class SurauScene extends Phaser.Scene {
   }
 
   private performSleepCycle(): void {
-    if (this.busy) return;
+    if (this.busy || !canSleepAtSurau(gameState).allowed) return;
     this.busy = true;
     audioEngine.sfxSleep();
 

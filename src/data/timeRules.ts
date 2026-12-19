@@ -19,6 +19,7 @@ interface ActivityWindowSpec {
 }
 
 export const LATE_NIGHT_WARNING_MINUTE = 21 * 60; // 21:00
+export const SLEEP_MIN_MINUTE = 18 * 60 + 30; // 18:30 (MALAM)
 
 export const ACTIVITY_DURATION_MINUTES: Readonly<Record<ActivityId, number>> = {
   nanam_padi: 20,
@@ -118,5 +119,23 @@ export function canStartActivity(
   if (min > spec.maxMinute) {
     return { allowed: false, reason: spec.closedLateReason };
   }
+  return { allowed: true };
+}
+
+export function canSleepAtSurau(state: GameStateManager): ActivityTimeCheck {
+  if (
+    state.getQuestFlag('allow_early_sleep') === true ||
+    state.getQuestFlag('allow_all_hours') === true
+  ) {
+    return { allowed: true, bypassedByQuest: true };
+  }
+
+  if (state.minuteOfDay < SLEEP_MIN_MINUTE) {
+    return {
+      allowed: false,
+      reason: `Belum waktunya tidur malam, sekarang masih pukul ${state.getFormattedClock()} (${state.timeOfDay}). Tidur di Surau baru bisa dilakukan mulai pukul 18:30 (MALAM)!`,
+    };
+  }
+
   return { allowed: true };
 }
