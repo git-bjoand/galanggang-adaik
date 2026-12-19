@@ -8,18 +8,21 @@ import {
 } from '../state/GameState';
 import { CULTURE_ENTRIES, CultureEntry, getCultureEntry } from '../data/cultureData';
 import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
+import type { DialogLine, DialogSide } from '../data/dialogues';
 import { audioEngine } from '../audio/AudioEngine';
 
 export interface DialogPayload {
   speaker: string;
   text: string;
+  /** Optional multi-turn conversation. When present, speaker/text act as first line fallback. */
+  lines?: DialogLine[];
   confirmLabel?: string;
   onConfirm?: () => void;
   onCancel?: () => void;
   npcId?: CharacterId;
   npcExpression?: string;
   playerExpression?: string;
-  activeSide?: 'left' | 'right';
+  activeSide?: DialogSide;
 }
 
 export interface SipakHudPayload {
@@ -109,7 +112,10 @@ export class UIScene extends Phaser.Scene {
   private dialogBodyText!: Phaser.GameObjects.Text;
   private dialogConfirmLabel!: Phaser.GameObjects.Text;
   private dialogConfirmBtn!: Phaser.GameObjects.Container;
+  private dialogProgressText!: Phaser.GameObjects.Text;
   private currentDialog: DialogPayload | null = null;
+  private dialogLines: DialogLine[] = [];
+  private dialogLineIndex = 0;
   private dialogRequestSeq = 0;
 
   // Encyclopedia modal
@@ -526,6 +532,15 @@ export class UIScene extends Phaser.Scene {
       lineSpacing: 3,
     });
 
+    this.dialogProgressText = this.add
+      .text(504, 288, '', {
+        fontFamily: 'monospace',
+        fontSize: '6.5px',
+        color: '#c9a86a',
+      })
+      .setOrigin(1, 0)
+      .setVisible(false);
+
     const cancelBtn = this.makeButton(
       362,
       329,
@@ -560,6 +575,7 @@ export class UIScene extends Phaser.Scene {
       bg,
       speakerTag,
       this.dialogSpeakerText,
+      this.dialogProgressText,
       this.dialogBodyText,
       cancelBtn.container,
       confirmBtn.container,
@@ -967,26 +983,68 @@ export class UIScene extends Phaser.Scene {
       this.closeEncyclopedia();
     }
     this.currentDialog = payload;
+    this.dialogLines =
+      payload.lines && payload.lines.length > 0
+        ? payload.lines
+        : [{ speaker: payload.speaker, text: payload.text }];
+    this.dialogLineIndex = 0;
     this.dialogRequestSeq += 1;
     const seq = this.dialogRequestSeq;
 
-    this.dialogSpeakerText.setText(payload.speaker);
-    this.dialogBodyText.setText(payload.text);
+    this.renderDialogLine(seq);
+    this.dialogContainer.setVisible(true);
+    this.syncModalRegistry();
+  }
 
-    if (payload.onConfirm) {
+  private renderDialogLine(seq: number): void {
+    const payload = this.currentDialog;
+    if (!payload) return;
+    const line = this.dialogLines[this.dialogLineIndex] ?? this.dialogLines[0];
+    if (!line) return;
+
+    const total = this.dialogLines.length;
+    const isLast = this.dialogLineIndex >= total - 1;
+
+    this.dialogSpeakerText.setText(line.speaker);
+    this.dialogBodyText.setText(line.text);
+
+    if (total > 1) {
+      this.dialogProgressText.setText(`${this.dialogLineIndex + 1}/${total}`);
+      this.dialogProgressText.setVisible(true);
+    } else {
+      this.dialogProgressText.setVisible(false);
+    }
+
+    if (isLast && payload.onConfirm) {
       this.dialogConfirmBtn.setVisible(true);
       this.dialogConfirmLabel.setText(`[E] ${payload.confirmLabel ?? 'Lanjut'}`);
+    } else if (!isLast) {
+      this.dialogConfirmBtn.setVisible(true);
+      this.dialogConfirmLabel.setText('[E] Lanjut');
     } else {
       this.dialogConfirmBtn.setVisible(false);
     }
 
     const npcId = payload.npcId ?? resolveCharacterIdFromSpeaker(payload.speaker);
-    const activeSide = payload.activeSide ?? (npcId ? 'right' : 'left');
+    const lowerSpeaker = line.speaker.trim().toLowerCase();
+    const speakerIsNpc = Boolean(npcId) && lowerSpeaker !== 'rizal';
+    // Narration lines (no NPC portrait, not Rizal) dim both portraits.
+    const activeSide: DialogSide | undefined =
+      line.side ?? (speakerIsNpc ? 'right' : lowerSpeaker === 'rizal' ? 'left' : undefined);
+
+    const playerExpr =
+      activeSide === 'left'
+        ? line.expression ?? payload.playerExpression ?? 'neutral'
+        : payload.playerExpression ?? 'neutral';
+    const npcExpr =
+      activeSide === 'right'
+        ? line.expression ?? payload.npcExpression ?? 'neutral'
+        : payload.npcExpression ?? 'neutral';
 
     this.applyPortrait(
       this.dialogLeftPortrait,
       'rizal',
-      payload.playerExpression ?? 'neutral',
+      playerExpr,
       activeSide === 'left',
       84,
       360,
@@ -997,7 +1055,7 @@ export class UIScene extends Phaser.Scene {
       this.applyPortrait(
         this.dialogRightPortrait,
         npcId,
-        payload.npcExpression ?? 'neutral',
+        npcExpr,
         activeSide === 'right',
         556,
         360,
@@ -1006,18 +1064,27 @@ export class UIScene extends Phaser.Scene {
     } else {
       this.dialogRightPortrait.setVisible(false);
     }
-
-    this.dialogContainer.setVisible(true);
-    this.syncModalRegistry();
   }
 
   private closeDialog(confirmed: boolean): void {
     if (!this.currentDialog) return;
     const dlg = this.currentDialog;
+
+    // Multi-line conversation: [E] advances to the next line first.
+    if (confirmed && this.dialogLineIndex < this.dialogLines.length - 1) {
+      this.dialogLineIndex += 1;
+      this.dialogRequestSeq += 1;
+      this.renderDialogLine(this.dialogRequestSeq);
+      return;
+    }
+
     this.currentDialog = null;
+    this.dialogLines = [];
+    this.dialogLineIndex = 0;
     this.dialogRequestSeq += 1;
     this.dialogLeftPortrait.setVisible(false);
     this.dialogRightPortrait.setVisible(false);
+    this.dialogProgressText.setVisible(false);
     this.dialogContainer.setVisible(false);
     this.syncModalRegistry();
 

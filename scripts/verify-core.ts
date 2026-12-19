@@ -28,6 +28,7 @@ import {
   isInVisionCone,
 } from '../src/ai/LineOfSight';
 import { SipakTekongAI } from '../src/ai/SipakTekongAI';
+import { DIALOGUES } from '../src/data/dialogues';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -678,6 +679,47 @@ runTest('tari-gelombang.json: non-empty, strictly ascending timeMs, valid lanes 
   }
 
   assert.equal(usedLanes.size, 4, `Expected all 4 lanes (0..3) used, got ${[...usedLanes].join(',')}`);
+});
+
+// ============================================================================
+// 5b. Dialog Script Verification (multi-turn, 2 speakers, >= 5 lines)
+// ============================================================================
+runTest('dialogues: every script has >=5 lines and at least 2 speakers', () => {
+  const ids = Object.keys(DIALOGUES);
+  assert.ok(ids.length >= 9, `Expected at least 9 dialog scripts, got ${ids.length}`);
+
+  for (const id of ids) {
+    const script = DIALOGUES[id];
+    assert.ok(Array.isArray(script.lines), `${id}: lines must be an array`);
+    assert.ok(
+      script.lines.length >= 5,
+      `${id}: expected >= 5 dialog lines, got ${script.lines.length}`,
+    );
+
+    const speakers = new Set<string>();
+    for (let i = 0; i < script.lines.length; i++) {
+      const line = script.lines[i];
+      assert.ok(
+        typeof line.speaker === 'string' && line.speaker.trim().length > 0,
+        `${id} line #${i}: speaker must be a non-empty string`,
+      );
+      assert.ok(
+        typeof line.text === 'string' && line.text.trim().length > 0,
+        `${id} line #${i}: text must be a non-empty string`,
+      );
+      speakers.add(line.speaker.trim().toLowerCase());
+    }
+    assert.ok(
+      speakers.size >= 2,
+      `${id}: expected at least 2 distinct speakers, got ${[...speakers].join(', ')}`,
+    );
+
+    // The player character must actually reply in the conversation.
+    assert.ok(
+      speakers.has('rizal'),
+      `${id}: Rizal must speak at least once (got ${[...speakers].join(', ')})`,
+    );
+  }
 });
 
 // ============================================================================

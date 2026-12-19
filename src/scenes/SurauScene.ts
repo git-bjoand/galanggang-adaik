@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { gameState } from '../state/GameState';
 import { LANDMARKS } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
+import { DIALOGUES } from '../data/dialogues';
 
 interface SurauHotspot {
   id: 'sleep' | 'kitab' | 'silek_info' | 'exit';
@@ -468,6 +469,7 @@ export class SurauScene extends Phaser.Scene {
       this.game.events.emit('ui:dialog', {
         speaker: 'Tikar Tidur Surau',
         text: 'Tidur hingga besok pagi? Stamina kembali 100%, padi di sawah bertumbuh, dan progres otomatis tersimpan.',
+        lines: DIALOGUES.surau_sleep.lines,
         confirmLabel: 'Tidur',
         onConfirm: () => this.performSleepCycle(),
       });
@@ -475,6 +477,7 @@ export class SurauScene extends Phaser.Scene {
       this.game.events.emit('ui:dialog', {
         speaker: 'Rak Kitab Surau',
         text: '"Adat basandi syarak, syarak basandi Kitabullah." Ingin membuka Buku Catatan Budaya?',
+        lines: DIALOGUES.surau_kitab.lines,
         confirmLabel: 'Buka Buku',
         onConfirm: () => this.game.events.emit('ui:open-encyclopedia'),
       });
@@ -482,6 +485,7 @@ export class SurauScene extends Phaser.Scene {
       this.game.events.emit('ui:dialog', {
         speaker: 'Papan Latihan Silek',
         text: 'Mak Sati menunggu di halaman depan Surau! Keluar pintu Surau dan bicara dengan Mak Sati untuk berlatih.',
+        lines: DIALOGUES.surau_silek_info.lines,
       });
     }
   }
