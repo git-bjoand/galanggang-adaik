@@ -1,8 +1,11 @@
 // Minang pentatonic Talempong tuning (D5, E5, F#5, A5, B5, D6)
 const TALEMPONG_FREQS = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
 
-// Background music track (served from public/assets/audio/bgm)
-const BGM_TRACK_URL = 'assets/audio/bgm/bansi.mp3';
+// Background music tracks (served from public/assets/audio/bgm)
+export const BGM_TRACKS = {
+  nagari: 'assets/audio/bgm/bansi.mp3',
+  silek: 'assets/audio/bgm/soundSIlat.mp3',
+} as const;
 const BGM_TRACK_VOLUME = 0.38;
 
 // Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
@@ -15,6 +18,8 @@ const BGM_MELODY: Array<number | null> = [
 
 export type RhythmJudgment = 'PERFECT' | 'GOOD' | 'MISS';
 
+export type BgmTrack = keyof typeof BGM_TRACKS;
+
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -24,6 +29,7 @@ export class AudioEngine {
   private bgmStep = 0;
   private bgmRunning = false;
   private bgmAudio: HTMLAudioElement | null = null;
+  private bgmTrackUrl: string | null = null;
   private bgmWanted = false;
   private bgmAudioFailed = false;
 
@@ -98,22 +104,31 @@ export class AudioEngine {
     return Date.now() / 1000;
   }
 
-  startBgm(): void {
+  startBgm(track: BgmTrack = 'nagari'): void {
+    const url = BGM_TRACKS[track];
     this.bgmWanted = true;
-    if (this.bgmAudio && !this.bgmAudioFailed) {
+    if (this.bgmAudio && this.bgmTrackUrl === url) {
       if (this.bgmAudio.paused) {
         this.tryPlayTrack();
       }
       return;
     }
-    if (!this.bgmAudioFailed && typeof window !== 'undefined' && typeof Audio !== 'undefined') {
-      const audio = new Audio(BGM_TRACK_URL);
+    // Switching track: drop the previous element and load the new one.
+    if (this.bgmAudio) {
+      this.bgmAudio.pause();
+      this.bgmAudio = null;
+    }
+    this.bgmAudioFailed = false;
+    this.bgmTrackUrl = url;
+    if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
+      const audio = new Audio(url);
       audio.loop = true;
       audio.preload = 'auto';
       audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME;
       audio.addEventListener('error', () => {
         this.bgmAudioFailed = true;
         this.bgmAudio = null;
+        this.bgmTrackUrl = null;
         if (this.bgmWanted) {
           this.startProceduralBgm();
         }

@@ -123,6 +123,7 @@ export class SilekScene extends Phaser.Scene {
     this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
+    audioEngine.startBgm('silek');
     this.game.events.emit('ui:set-hud-visible', false);
 
     this.drawSurauCourtyard();
@@ -899,6 +900,7 @@ export class SilekScene extends Phaser.Scene {
       : 'Latihan Silek belum tuntas. Berlatih lagi bersama Mak Sati!';
 
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'silek',
@@ -911,6 +913,7 @@ export class SilekScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();
