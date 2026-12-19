@@ -300,30 +300,6 @@ function generateNpcs(scene: Phaser.Scene): void {
     }),
   );
 
-  makeTex(scene, 'npc-pacu', 32, 48, (ctx) =>
-    drawNpcSprite(ctx, {
-      skinHi: '#e8ad7a',
-      skinMid: '#cf8958',
-      skinShade: '#a6623a',
-      skinLine: '#733b24',
-      hairDark: '#241814',
-      hairMid: '#3a261e',
-      hairHi: '#52362a',
-      shirtDark: '#5c3a1e',
-      shirtMid: '#8a582e',
-      shirtHi: '#ad723e',
-      trim: '#e0b048',
-      pantsDark: '#2b221a',
-      pantsMid: '#423428',
-      pantsHi: '#594738',
-      hat: 'straw',
-      hatDark: '#967232',
-      hatMid: '#cfa34e',
-      hatHi: '#ebd07c',
-      hatTrim: '#a82820',
-    }),
-  );
-
   makeTex(scene, 'npc-landik', 32, 48, (ctx) =>
     drawNpcSprite(ctx, {
       skinHi: '#f4c08e',

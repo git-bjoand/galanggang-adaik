@@ -52,6 +52,10 @@ export class PreloadScene extends Phaser.Scene {
       frameWidth: 32,
       frameHeight: 48,
     });
+    this.load.spritesheet('npc-pacu', 'assets/npc-pacu-sheet.png', {
+      frameWidth: 32,
+      frameHeight: 48,
+    });
     this.load.spritesheet('flag-indo', 'assets/anim/flag-indo.png', {
       frameWidth: 44,
       frameHeight: 52,
