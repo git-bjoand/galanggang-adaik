@@ -869,8 +869,8 @@ runTest('assets/occluders: all 7 occluder PNGs exist, are RGBA, and have transpa
   }
 });
 
-runTest('Real-time clock (60s = 1h), 10-min HUD snap, quest locks, activity windows & legacy migration', () => {
-  assert.equal(REAL_MS_PER_GAME_MINUTE, 1000);
+runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity windows & legacy migration', () => {
+  assert.equal(REAL_MS_PER_GAME_MINUTE, 500);
   assert.equal(deriveTimeOfDay(10 * 60 + 59), 'PAGI');
   assert.equal(deriveTimeOfDay(11 * 60), 'SIANG');
   assert.equal(deriveTimeOfDay(14 * 60 + 59), 'SIANG');
@@ -884,8 +884,8 @@ runTest('Real-time clock (60s = 1h), 10-min HUD snap, quest locks, activity wind
   assert.equal(formatGameClock(369), '06:00');
   assert.equal(formatGameClock(370), '06:10');
 
-  // 60 seconds real-time = +1 in-game hour (06:00 -> 07:00)
-  const tick1h = gs.tickClock(60_000);
+  // 30 seconds real-time = +1 in-game hour (06:00 -> 07:00)
+  const tick1h = gs.tickClock(30_000);
   assert.equal(tick1h.minuteChanged, true);
   assert.equal(gs.minuteOfDay, 420);
   assert.equal(gs.getFormattedClock(), '07:00');

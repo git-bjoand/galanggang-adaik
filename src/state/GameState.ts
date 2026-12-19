@@ -2,7 +2,7 @@ export type TimeOfDay = 'PAGI' | 'SIANG' | 'SORE' | 'MALAM';
 
 export type QuestFlagValue = boolean | number | string;
 
-export const REAL_MS_PER_GAME_MINUTE = 1000; // 60 detik real = 1 jam game (60 menit)
+export const REAL_MS_PER_GAME_MINUTE = 500; // 30 detik real = 1 jam game (60 menit)
 export const DAY_START_MINUTE = 6 * 60; // 06:00
 export const DAY_END_MINUTE = 24 * 60; // 24:00
 export const HUD_CLOCK_STEP_MINUTES = 10;

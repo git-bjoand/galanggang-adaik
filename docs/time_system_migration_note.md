@@ -1,4 +1,4 @@
-# Catatan Migrasi Sistem Waktu (`advanceTimeOfDay()` → Real-Time 60 Detik/Jam)
+# Catatan Migrasi Sistem Waktu (`advanceTimeOfDay()` → Real-Time 30 Detik/Jam)
 
 Dokumen ini menjadi catatan cadangan apabila suatu saat sistem waktu ingin dikembalikan (*rollback*) ke mode lama berbasis lompatan fase per aktivitas, atau dijadikan mode hybrid.
 
@@ -6,9 +6,9 @@ Dokumen ini menjadi catatan cadangan apabila suatu saat sistem waktu ingin dikem
 
 ## 1. Perbandingan Dua Mode Waktu
 
-| Aspek | Mode Lama (Activity-Jump) | Mode Baru (Real-Time 60 dtk/jam) |
+| Aspek | Mode Lama (Activity-Jump) | Mode Baru (Real-Time 30 dtk/jam) |
 | :--- | :--- | :--- |
-| **Laju waktu** | Diam di tempat; hanya maju saat selesai mini-game / setor gabah | `1 jam in-game = 60 detik real-time` (`1 menit = 1000 ms`) saat eksplorasi di `OutdoorScene` |
+| **Laju waktu** | Diam di tempat; hanya maju saat selesai mini-game / setor gabah | `1 jam in-game = 30 detik real-time` (`1 menit = 500 ms`) saat eksplorasi di `OutdoorScene` |
 | **Fungsi utama** | `gameState.advanceTimeOfDay()` | `gameState.tickClock(deltaMs, cap)` & `gameState.advanceMinutes(mins, cap)` |
 | **Tampilan HUD** | `HARI 1 - PAGI` | `HARI 1 • 06:00 PAGI` (tampil per kelipatan 10 menit) |
 | **Interior & Modal** | Tidak berpengaruh | Dijeda otomatis di `RumahGadangScene`, `SurauScene`, saat modal/dialog terbuka, atau saat mini-game |
