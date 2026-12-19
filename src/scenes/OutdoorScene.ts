@@ -320,7 +320,12 @@ export class OutdoorScene extends Phaser.Scene {
       this.refreshTimeTint();
     });
 
+    this.events.on(Phaser.Scenes.Events.PAUSE, () => {
+      audioEngine.setFootsteps(false);
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
       this.cleanupSipakMatch(false);
       this.cleanupEventBus();
       if (this.unsubscribeState) {
@@ -1109,6 +1114,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
       this.kincirBarContainer.setVisible(false);
+      audioEngine.setFootsteps(false);
       return;
     }
 
@@ -1134,6 +1140,7 @@ export class OutdoorScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);

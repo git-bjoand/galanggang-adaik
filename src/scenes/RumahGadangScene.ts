@@ -85,6 +85,7 @@ export class RumahGadangScene extends Phaser.Scene {
     this.refreshUnlockedBadges();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
       if (this.unsubscribeState) {
         this.unsubscribeState();
         this.unsubscribeState = null;
@@ -480,6 +481,7 @@ export class RumahGadangScene extends Phaser.Scene {
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
+      audioEngine.setFootsteps(false);
       return;
     }
 
@@ -491,8 +493,12 @@ export class RumahGadangScene extends Phaser.Scene {
     if (this.cursors.down.isDown || this.keyS.isDown) vy += 1;
 
     const moving = vx !== 0 || vy !== 0;
+    if (moving) {
+      audioEngine.unlock();
+    }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);

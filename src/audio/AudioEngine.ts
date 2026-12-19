@@ -32,6 +32,11 @@ const SFX_TRACK_VOLUME: Record<keyof typeof SFX_TRACKS, number> = {
 };
 const SFX_POOL_MAX = 6;
 
+// Continuous footstep loop played while the player character walks (WASD / arrows)
+const FOOTSTEP_TRACK = 'assets/audio/bgm/suaraKaki.mp3';
+const FOOTSTEP_VOLUME = 0.26;
+const FOOTSTEP_SPRINT_RATE = 1.35;
+
 // Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
 const BGM_MELODY: Array<number | null> = [
   0, null, 2, 3, 4, null, 3, 2,
@@ -57,6 +62,8 @@ export class AudioEngine {
   private bgmTrack: BgmTrack = 'nagari';
   private bgmWanted = false;
   private bgmAudioFailed = false;
+  private footstepAudio: HTMLAudioElement | null = null;
+  private footstepWanted = false;
   private sfxPools = new Map<keyof typeof SFX_TRACKS, HTMLAudioElement[]>();
 
   private ensureContext(): AudioContext | null {
@@ -95,6 +102,11 @@ export class AudioEngine {
     if (this.bgmWanted && this.bgmAudio && !this.bgmAudioFailed && this.bgmAudio.paused) {
       this.tryPlayTrack();
     }
+    if (this.footstepWanted && this.footstepAudio && this.footstepAudio.paused) {
+      void this.footstepAudio.play().catch(() => {
+        // Ignore; a later gesture retries.
+      });
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -109,6 +121,9 @@ export class AudioEngine {
     if (this.bgmAudio) {
       const vol = BGM_TRACK_VOLUME[this.bgmTrack];
       this.bgmAudio.volume = muted ? 0 : vol;
+    }
+    if (this.footstepAudio) {
+      this.footstepAudio.volume = muted ? 0 : FOOTSTEP_VOLUME;
     }
     if (muted) {
       for (const pool of this.sfxPools.values()) {
@@ -301,6 +316,48 @@ export class AudioEngine {
       }
     }
     this.stopProceduralBgm();
+  }
+
+  /**
+   * Start / stop the looping footstep track (suaraKaki.mp3) while the player
+   * walks. Calling this every frame is cheap: it only touches the element when
+   * the desired state changes.
+   */
+  setFootsteps(active: boolean, sprinting = false): void {
+    if (active) {
+      if (!this.footstepAudio) {
+        if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+        const audio = new Audio(FOOTSTEP_TRACK);
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = this.muted ? 0 : FOOTSTEP_VOLUME;
+        audio.addEventListener('error', () => {
+          this.footstepAudio = null;
+          this.footstepWanted = false;
+        });
+        this.footstepAudio = audio;
+      }
+      const rate = sprinting ? FOOTSTEP_SPRINT_RATE : 1;
+      if (this.footstepAudio.playbackRate !== rate) {
+        this.footstepAudio.playbackRate = rate;
+      }
+      this.footstepWanted = true;
+      if (this.footstepAudio.paused) {
+        void this.footstepAudio.play().catch(() => {
+          // Autoplay blocked until a gesture; unlock() retries.
+        });
+      }
+    } else {
+      this.footstepWanted = false;
+      if (this.footstepAudio && !this.footstepAudio.paused) {
+        this.footstepAudio.pause();
+        try {
+          this.footstepAudio.currentTime = 0;
+        } catch {
+          // Ignore reset errors before metadata is loaded.
+        }
+      }
+    }
   }
 
   playTalempongNote(
