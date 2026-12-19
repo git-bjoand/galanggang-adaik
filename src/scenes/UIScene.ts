@@ -8,6 +8,7 @@ import {
 } from '../state/GameState';
 import { CULTURE_ENTRIES, CultureEntry, getCultureEntry } from '../data/cultureData';
 import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
+import { isStoryClockLocked } from '../data/timeRules';
 import { audioEngine } from '../audio/AudioEngine';
 
 export interface DialogPayload {
@@ -247,7 +248,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildTopRightPanel(): void {
-    const bg = this.createPanelBg(496, 6, 138, 32);
+    const bg = this.createPanelBg(480, 6, 154, 32);
     const accent = this.add.rectangle(631, 6, 3, 32, 0xc99838).setOrigin(0, 0);
 
     this.locationText = this.add
@@ -259,10 +260,10 @@ export class UIScene extends Phaser.Scene {
       })
       .setOrigin(1, 0);
 
-    this.timeDot = this.add.circle(556, 26, 2.5, 0xffe082);
+    this.timeDot = this.add.circle(540, 26, 2.5, 0xffe082);
 
     this.dayTimeText = this.add
-      .text(626, 22, 'HARI 1 - PAGI', {
+      .text(626, 22, 'HARI 1 • 06:00 PAGI', {
         fontFamily: 'monospace',
         fontSize: '7.5px',
         color: '#f5e6cc',
@@ -270,7 +271,7 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(1, 0);
 
     // Compact buttons below top-right card
-    const checklistBtn = this.makeButton(496, 41, 54, 14, 'Tugas 0/6', 0x3b2217, () => {
+    const checklistBtn = this.makeButton(480, 41, 70, 14, 'Tugas 0/6', 0x3b2217, () => {
       this.toggleChecklist();
     });
     this.checklistBtnLabel = checklistBtn.label;
@@ -1218,8 +1219,15 @@ export class UIScene extends Phaser.Scene {
     // Location & Time
     const loc: LocationName = gameState.location;
     this.locationText.setText(loc);
-    this.dayTimeText.setText(`HARI ${gameState.day} - ${gameState.timeOfDay}`);
-    this.timeDot.setFillStyle(TIME_COLORS[gameState.timeOfDay] ?? 0xffe082);
+    const storyLocked = isStoryClockLocked(gameState);
+    const lockTag = storyLocked ? ' [JEDA]' : '';
+    this.dayTimeText.setText(
+      `HARI ${gameState.day} • ${gameState.getFormattedClock()} ${gameState.timeOfDay}${lockTag}`
+    );
+    this.dayTimeText.setColor(storyLocked ? '#ffd54f' : '#f5e6cc');
+    this.timeDot.setFillStyle(
+      storyLocked ? 0xffca28 : (TIME_COLORS[gameState.timeOfDay] ?? 0xffe082)
+    );
     this.timeDot.setPosition(
       Math.round(this.dayTimeText.x - this.dayTimeText.width - 6),
       this.dayTimeText.y + 4

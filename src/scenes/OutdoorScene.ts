@@ -1,9 +1,17 @@
 import Phaser from 'phaser';
 import {
   ActivityId,
-  TimeOfDay,
+  DAY_END_MINUTE,
   gameState,
 } from '../state/GameState';
+import { CharacterId } from '../data/characters';
+import {
+  LATE_NIGHT_WARNING_MINUTE,
+  canStartActivity,
+  getActivityDurationMinutes,
+  getEffectiveClockCap,
+  isStoryClockLocked,
+} from '../data/timeRules';
 import {
   LANDMARKS,
   Point,
@@ -246,6 +254,8 @@ export class OutdoorScene extends Phaser.Scene {
 
   private transitioning = false;
   private audioStarted = false;
+  private lateNightWarnedDay = -1;
+  private midnightTriggered = false;
   private unsubscribeState: (() => void) | null = null;
 
   constructor() {
@@ -262,6 +272,7 @@ export class OutdoorScene extends Phaser.Scene {
 
   create(): void {
     this.transitioning = false;
+    this.midnightTriggered = false;
     this.interactables = [];
     this.nearestInteractable = null;
     this.kincirHoldMs = 0;
@@ -797,17 +808,16 @@ export class OutdoorScene extends Phaser.Scene {
       radius: 56,
       disabledDuringSipak: true,
       getLabel: () => 'Main Sipak Tekong (AI)',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Rehan',
-          npcId: 'rehan',
-          npcExpression: 'happy',
-          text: 'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
-          confirmLabel: 'Main!',
-          onConfirm: () => this.launchMiniGame('SipakTekongThrowScene'),
-        });
-      },
+      onInteract: () =>
+        this.tryLaunchActivity(
+          'sipak_tekong',
+          'SipakTekongThrowScene',
+          'Rehan',
+          'rehan',
+          'happy',
+          'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
+          'Main!'
+        ),
     });
 
     // 8. Tari Gelombang
@@ -818,17 +828,16 @@ export class OutdoorScene extends Phaser.Scene {
       radius: 46,
       disabledDuringSipak: true,
       getLabel: () => 'Latihan Tari Gelombang',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Uni Rahmi',
-          npcId: 'uni_rahmi',
-          npcExpression: 'teaching',
-          text: 'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
-          confirmLabel: 'Menari!',
-          onConfirm: () => this.launchMiniGame('TariGelombangScene'),
-        });
-      },
+      onInteract: () =>
+        this.tryLaunchActivity(
+          'tari_gelombang',
+          'TariGelombangScene',
+          'Uni Rahmi',
+          'uni_rahmi',
+          'teaching',
+          'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
+          'Menari!'
+        ),
     });
 
     // 9. Pacu Kabau
@@ -839,17 +848,16 @@ export class OutdoorScene extends Phaser.Scene {
       radius: 46,
       disabledDuringSipak: true,
       getLabel: () => 'Lomba Pacu Kabau',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Mak Darman',
-          npcId: 'mak_darman',
-          npcExpression: 'happy',
-          text: 'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
-          confirmLabel: 'Balap!',
-          onConfirm: () => this.launchMiniGame('PacuKabauScene'),
-        });
-      },
+      onInteract: () =>
+        this.tryLaunchActivity(
+          'pacu_kabau',
+          'PacuKabauScene',
+          'Mak Darman',
+          'mak_darman',
+          'happy',
+          'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
+          'Balap!'
+        ),
     });
 
     // 10. Malandik (Layang-Layang)
@@ -860,17 +868,16 @@ export class OutdoorScene extends Phaser.Scene {
       radius: 46,
       disabledDuringSipak: true,
       getLabel: () => 'Lomba Layangan (Malandik)',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Diki',
-          npcId: 'diki',
-          npcExpression: 'happy',
-          text: 'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
-          confirmLabel: 'Adu Layangan!',
-          onConfirm: () => this.launchMiniGame('LandikScene'),
-        });
-      },
+      onInteract: () =>
+        this.tryLaunchActivity(
+          'landik',
+          'LandikScene',
+          'Diki',
+          'diki',
+          'happy',
+          'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
+          'Adu Layangan!'
+        ),
     });
 
     // 11. Latihan Silek
@@ -881,17 +888,47 @@ export class OutdoorScene extends Phaser.Scene {
       radius: 46,
       disabledDuringSipak: true,
       getLabel: () => 'Latihan Silek Minang',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Mak Sati',
-          npcId: 'mak_sati',
-          npcExpression: 'neutral',
-          text: 'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
-          confirmLabel: 'Berlatih!',
-          onConfirm: () => this.launchMiniGame('SilekScene'),
-        });
-      },
+      onInteract: () =>
+        this.tryLaunchActivity(
+          'silek',
+          'SilekScene',
+          'Mak Sati',
+          'mak_sati',
+          'neutral',
+          'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
+          'Berlatih!'
+        ),
+    });
+  }
+
+  private tryLaunchActivity(
+    activityId: ActivityId,
+    sceneKey: string,
+    speaker: string,
+    npcId: CharacterId,
+    npcExpression: string,
+    readyText: string,
+    confirmLabel: string
+  ): void {
+    audioEngine.sfxInteract();
+    const check = canStartActivity(activityId, gameState);
+    if (!check.allowed) {
+      this.game.events.emit('ui:dialog', {
+        speaker,
+        npcId,
+        npcExpression: 'neutral',
+        text: check.reason ?? 'Aktivitas ini belum tersedia pada jam sekarang.',
+      });
+      return;
+    }
+
+    this.game.events.emit('ui:dialog', {
+      speaker,
+      npcId,
+      npcExpression,
+      text: readyText,
+      confirmLabel,
+      onConfirm: () => this.launchMiniGame(sceneKey),
     });
   }
 
@@ -1040,37 +1077,126 @@ export class OutdoorScene extends Phaser.Scene {
     }
   }
 
+  private lerpColor(c1: number, c2: number, t: number): number {
+    const k = Phaser.Math.Clamp(t, 0, 1);
+    const r1 = (c1 >> 16) & 0xff;
+    const g1 = (c1 >> 8) & 0xff;
+    const b1 = c1 & 0xff;
+    const r2 = (c2 >> 16) & 0xff;
+    const g2 = (c2 >> 8) & 0xff;
+    const b2 = c2 & 0xff;
+    const r = Math.round(r1 + (r2 - r1) * k);
+    const g = Math.round(g1 + (g2 - g1) * k);
+    const b = Math.round(b1 + (b2 - b1) * k);
+    return (r << 16) | (g << 8) | b;
+  }
+
   private refreshTimeTint(): void {
     if (!this.ambientTint) return;
-    const tod: TimeOfDay = gameState.timeOfDay;
-    if (tod === 'PAGI') {
-      this.ambientTint.setFillStyle(0xfff4d0, 0.04);
+    const m = gameState.minuteOfDay;
+
+    if (m < 8 * 60 + 30) {
+      // 06:00 -> 08:30: embun pagi hangat memudar ke siang cerah
+      const t = Phaser.Math.Clamp((m - 360) / 150, 0, 1);
+      this.ambientTint.setFillStyle(0xfff4d0, 0.06 * (1 - t));
       this.lanternBaseAlpha = 0;
       this.fireflyAlphaScale = 0;
-    } else if (tod === 'SIANG') {
+    } else if (m < 15 * 60 + 30) {
+      // 08:30 -> 15:30: terang maksimal
       this.ambientTint.setFillStyle(0xffffff, 0);
       this.lanternBaseAlpha = 0;
       this.fireflyAlphaScale = 0;
-    } else if (tod === 'SORE') {
-      this.ambientTint.setFillStyle(0xff8c38, 0.16);
-      this.lanternBaseAlpha = 0.36;
-      this.fireflyAlphaScale = 0.55;
+    } else if (m < 18 * 60 + 30) {
+      // 15:30 -> 18:30: golden hour sore bertahap + lentera mulai menyala
+      const t = Phaser.Math.Clamp((m - 930) / 180, 0, 1);
+      this.ambientTint.setFillStyle(0xff8c38, 0.18 * t);
+      this.lanternBaseAlpha = 0.4 * t;
+      this.fireflyAlphaScale = 0.55 * t;
+    } else if (m < 20 * 60) {
+      // 18:30 -> 20:00: senja menuju malam biru gelap
+      const t = Phaser.Math.Clamp((m - 1110) / 90, 0, 1);
+      this.ambientTint.setFillStyle(this.lerpColor(0xff8c38, 0x141b44, t), 0.18 + 0.18 * t);
+      this.lanternBaseAlpha = 0.4 + 0.36 * t;
+      this.fireflyAlphaScale = 0.55 + 0.4 * t;
     } else {
+      // 20:00 -> 24:00: malam penuh
       this.ambientTint.setFillStyle(0x141b44, 0.36);
       this.lanternBaseAlpha = 0.76;
       this.fireflyAlphaScale = 0.95;
     }
 
-    if (this.lanternBaseAlpha === 0) {
+    if (this.lanternBaseAlpha <= 0.01) {
+      this.lanternBaseAlpha = 0;
       for (const l of this.lanternGlows) {
         l.sprite.setVisible(false);
       }
     }
-    if (this.fireflyAlphaScale === 0) {
+    if (this.fireflyAlphaScale <= 0.01) {
+      this.fireflyAlphaScale = 0;
       for (const ff of this.fireflies) {
         ff.sprite.setVisible(false);
       }
     }
+  }
+
+  private updateRealTimeClock(delta: number): void {
+    if (this.midnightTriggered || isStoryClockLocked(gameState)) {
+      return;
+    }
+    const cap = getEffectiveClockCap(gameState);
+    const tick = gameState.tickClock(delta, cap);
+
+    if (tick.minuteChanged) {
+      this.refreshTimeTint();
+    }
+
+    if (
+      !tick.hitMidnight &&
+      gameState.minuteOfDay >= LATE_NIGHT_WARNING_MINUTE &&
+      this.lateNightWarnedDay !== gameState.day
+    ) {
+      this.lateNightWarnedDay = gameState.day;
+      this.game.events.emit(
+        'ui:toast',
+        'Sudah larut malam (21:00)! Segera pulang ke Surau sebelum pukul 24:00.',
+        '#ffcc80'
+      );
+    } else if (tick.phaseChanged && !tick.hitMidnight) {
+      const phaseLabels: Record<'PAGI' | 'SIANG' | 'SORE' | 'MALAM', string> = {
+        PAGI: 'Hari beranjak PAGI.',
+        SIANG: 'Waktu memasuki SIANG — warga mulai ramai di luar!',
+        SORE: 'Waktu memasuki SORE — waktunya Sipak Tekong & Malandik!',
+        MALAM: 'Hari memasuki MALAM — waktunya Latihan Silek di Surau!',
+      };
+      this.game.events.emit('ui:toast', phaseLabels[tick.timeOfDay], '#ffe082');
+    }
+
+    if (tick.hitMidnight && cap >= DAY_END_MINUTE) {
+      this.triggerMidnightPassOut();
+    }
+  }
+
+  private triggerMidnightPassOut(): void {
+    if (this.transitioning || this.midnightTriggered) return;
+    this.midnightTriggered = true;
+    this.transitioning = true;
+
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setVelocity(0, 0);
+    this.promptBox.setVisible(false);
+    audioEngine.sfxSleep();
+
+    this.game.events.emit(
+      'ui:toast',
+      'Pukul 24:00! Rizal ketiduran dan diantar pulang ke Surau...',
+      '#90caf9'
+    );
+
+    this.cameras.main.fadeOut(500, 8, 10, 26);
+    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      gameState.sleepAtSurau(70);
+      this.scene.start('SurauScene', { wakeReason: 'midnight_passout' });
+    });
   }
 
   private isInputBlocked(): boolean {
@@ -1147,9 +1273,14 @@ export class OutdoorScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Update Sipak Tekong Phase 2 if active
+    // Update Sipak Tekong Phase 2 if active (waktu dijeda selama pertandingan)
     if (this.sipak && this.sipak.active) {
       this.updateSipakMatch(time, delta, sprinting);
+      return;
+    }
+
+    this.updateRealTimeClock(delta);
+    if (this.transitioning) {
       return;
     }
 
@@ -1408,7 +1539,10 @@ export class OutdoorScene extends Phaser.Scene {
     gameState.consumeGabah(1);
     gameState.addMoney(2500);
     gameState.markActivityDone('nanam_padi');
-    gameState.advanceTimeOfDay();
+    gameState.advanceMinutes(
+      getActivityDurationMinutes('nanam_padi'),
+      getEffectiveClockCap(gameState)
+    );
     audioEngine.sfxCoin();
     this.game.events.emit(
       'ui:toast',
@@ -1823,7 +1957,10 @@ export class OutdoorScene extends Phaser.Scene {
     audioEngine.sfxTag();
     const finalScore = Math.round(match.score);
     gameState.recordSipakScore(finalScore);
-    gameState.advanceTimeOfDay();
+    gameState.advanceMinutes(
+      getActivityDurationMinutes('sipak_tekong'),
+      getEffectiveClockCap(gameState)
+    );
 
     let rewardRp = 0;
     if (playerWon) {

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
+import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
 
 type SilekMoveKey = 'A' | 'W' | 'S' | 'D' | 'SPACE';
 type SilekStance =
@@ -819,7 +820,10 @@ export class SilekScene extends Phaser.Scene {
       gameState.addMoney(1500);
       gameState.markActivityDone('silek');
       gameState.consumeStamina(10);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('silek'),
+        getEffectiveClockCap(gameState)
+      );
       audioEngine.sfxCoin();
     }
 
@@ -892,7 +896,10 @@ export class SilekScene extends Phaser.Scene {
     if (!this.stateCommitted) {
       this.stateCommitted = true;
       gameState.consumeStamina(5);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('silek'),
+        getEffectiveClockCap(gameState)
+      );
     }
     const summary = this.resultWon
       ? 'Lulus 3 ronde Latihan Silek di Surau! +Rp 1.500.'
