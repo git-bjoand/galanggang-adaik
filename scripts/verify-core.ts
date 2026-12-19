@@ -20,6 +20,12 @@ import {
   getEffectiveClockCap,
   isStoryClockLocked,
 } from '../src/data/timeRules';
+import { getDayAtmosphere } from '../src/data/dayAtmosphere';
+import { getFriendshipBehaviorTier } from '../src/state/SocialState';
+import { ALL_NPC_IDS, getNpcLocation, getNpcsAtLocation } from '../src/data/npcSchedules';
+import { MAIN_QUESTS } from '../src/data/mainQuests';
+import { SIDE_QUESTS } from '../src/data/sideQuests';
+import { QuestStateManager } from '../src/state/QuestState';
 import {
   GRID_SIZE,
   LANDMARKS,
@@ -996,6 +1002,100 @@ runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity wind
   assert.equal(migrated.timeOfDay, 'SORE');
   assert.equal(migrated.minuteOfDay, 16 * 60);
   assert.equal(migrated.getFormattedClock(), '16:00');
+});
+
+runTest('DayAtmosphere: orange-yellow morning, bright midday, amber afternoon, indigo night', () => {
+  const dawn = getDayAtmosphere(6 * 60);
+  const midMorning = getDayAtmosphere(8 * 60 + 30);
+  const noon = getDayAtmosphere(13 * 60);
+  const sore = getDayAtmosphere(17 * 60 + 30);
+  const malam = getDayAtmosphere(21 * 60);
+
+  assert.equal(dawn.color, 0xff9e3d);
+  assert.ok(dawn.alpha > midMorning.alpha && midMorning.alpha > noon.alpha);
+  assert.equal(midMorning.color, 0xffd966);
+  assert.ok(sore.alpha > noon.alpha && sore.lanternAlpha > 0 && sore.fireflyAlpha > 0);
+  assert.equal(malam.color, 0x141b44);
+  assert.ok(malam.alpha > sore.alpha && malam.lanternAlpha > sore.lanternAlpha);
+});
+
+runTest('Fase 1 UI hygiene: no player-facing AI labels or Nadya Tanya Suku spoiler chip', () => {
+  const uiSrc = fs.readFileSync(path.join(ROOT, 'src', 'scenes', 'UIScene.ts'), 'utf-8');
+  for (const forbidden of ['AI Aktif', 'Ngobrol AI', 'Obrolan AI', 'Sipak Tekong (AI)', '? Tanya Suku']) {
+    assert.equal(uiSrc.includes(forbidden), false, `Forbidden player-facing string found in UIScene.ts: ${forbidden}`);
+  }
+  const outdoorSrc = fs.readFileSync(path.join(ROOT, 'src', 'scenes', 'OutdoorScene.ts'), 'utf-8');
+  assert.equal(outdoorSrc.includes('Main Sipak Tekong (AI)'), false);
+  assert.equal(getFriendshipBehaviorTier(10).label, 'Baru Kenal');
+  assert.equal(getFriendshipBehaviorTier(35).label, 'Mulai Akrab');
+  assert.equal(getFriendshipBehaviorTier(60).label, 'Dekat');
+  assert.equal(getFriendshipBehaviorTier(90).label, 'Sangat Dekat');
+});
+
+runTest('Fase 2 NPC schedules: all 17 NPCs uniquely assigned per phase, Tek Yanti outdoors', () => {
+  assert.equal(ALL_NPC_IDS.length, 17);
+  for (const tod of ['PAGI', 'SIANG', 'SORE', 'MALAM'] as const) {
+    assert.equal(getNpcLocation('tek_yanti', tod), 'outdoor', 'Tek Yanti must be outdoors near Lapau');
+    const seen = new Set<string>();
+    for (const loc of ['outdoor', 'rumah_gadang', 'surau', 'lapau'] as const) {
+      for (const npcId of getNpcsAtLocation(loc, tod)) {
+        assert.equal(seen.has(npcId), false, `NPC ${npcId} duplicated at ${tod}`);
+        seen.add(npcId);
+      }
+    }
+    assert.equal(seen.size, 17, `Expected all 17 NPCs scheduled at ${tod}`);
+  }
+});
+
+runTest('Fase 3 30-day Main Quests (20), Side Quests (14), anti-speedrun & Carito Subuh separation', () => {
+  assert.equal(MAIN_QUESTS.length, 20);
+  assert.equal(SIDE_QUESTS.length, 14);
+
+  const storage = new MemoryStorage();
+  const qs = new QuestStateManager(storage);
+
+  // Day 1: Carito Subuh does NOT consume Main Quest quota
+  qs.markCaritoSubuhDone(1);
+  assert.equal(qs.isCaritoDoneForDay(1), true);
+  assert.ok(qs.getActiveMainQuest(1)?.id === 'mq_01_pulang_ka_nagari');
+
+  // Cannot complete MQ2 on the same day after finishing MQ1
+  qs.recordNpcMet('datuak_rajo_mudo');
+  qs.recordNpcMet('anduang_ros');
+  const q1 = qs.evaluateMainQuestTriggers({ day: 1 });
+  assert.equal(q1?.id, 'mq_01_pulang_ka_nagari');
+  assert.equal(qs.getActiveMainQuest(1), null, 'Max 1 main quest per day enforced');
+
+  // Delay test: complete MQ2 on Day 8 -> MQ3 cannot open until Day 9
+  qs.recordNpcMet('mak_sati');
+  const q2 = qs.evaluateMainQuestTriggers({ day: 8 });
+  assert.equal(q2?.id, 'mq_02_anak_surau');
+  assert.equal(qs.getUnlockDayForQuest(MAIN_QUESTS[2]), 9, 'Next quest waits until day 9 after completing day 8');
+  assert.equal(qs.getActiveMainQuest(8), null);
+  assert.equal(qs.getActiveMainQuest(9)?.id, 'mq_03_kawan_baru');
+
+  // Alek Nagari never unlocks before Day 30
+  const alek = MAIN_QUESTS.find((q) => q.id === 'mq_19_hari_alek_nagari')!;
+  assert.ok(qs.getUnlockDayForQuest(alek) >= 30);
+
+  // Ending summary works safely
+  assert.ok(qs.getEndingSummary(5, 200).length > 10);
+});
+
+runTest('assets/heroes: all 6 Minangkabau hero portrait photos exist', () => {
+  for (const heroId of [
+    'hero_hatta',
+    'hero_bonjol',
+    'hero_rasuna',
+    'hero_rohana',
+    'hero_agus_salim',
+    'hero_sjahrir',
+  ]) {
+    const abs = path.join(ROOT, 'public', 'assets', 'heroes', `${heroId}.jpg`);
+    assert.ok(fs.existsSync(abs), `Missing hero photo: ${abs}`);
+    const stat = fs.statSync(abs);
+    assert.ok(stat.size > 4_000, `Hero photo unexpectedly small: ${heroId}.jpg (${stat.size} bytes)`);
+  }
 });
 
 // ============================================================================

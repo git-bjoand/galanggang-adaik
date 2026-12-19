@@ -573,21 +573,44 @@ export class LandikScene extends Phaser.Scene {
     this.pullBlend = Phaser.Math.Linear(this.pullBlend, pulling ? 1 : 0, 10 * dtSec);
     this.spoolSpin += (pulling ? -11.5 : 5.5) * dtSec;
 
+    // Diki actively cycles between offensive pull (MENYERANG) and defensive slack (BERTAHAN)
+    const dikiAttacking = Math.sin(this.elapsedSec * 1.15) > 0.35;
+    const kiteDist = Phaser.Math.Distance.Between(
+      this.playerKitePos.x,
+      this.playerKitePos.y,
+      this.enemyKitePos.x,
+      this.enemyKitePos.y
+    );
+    const proximityFriction = Phaser.Math.Clamp(1.35 - kiteDist / 260, 0.75, 1.35);
+
     if (pulling) {
-      // TARIK: rapidly damages Diki's string HP, raises player tension (2x during gust)
-      this.enemyHp = Math.max(0, this.enemyHp - 22 * dtSec);
-      this.tension = Math.min(100, this.tension + 26 * gustMult * dtSec);
+      // TARIK: friction damage scales by kite proximity; Diki counter-pull increases tension
+      const dmgMult = (this.gustPhase === 'ACTIVE' ? 1.15 : 1.0) * proximityFriction * (dikiAttacking ? 0.85 : 1.25);
+      const tenMult = gustMult * (dikiAttacking ? 1.28 : 0.92);
+      this.enemyHp = Math.max(0, this.enemyHp - 22 * dmgMult * dtSec);
+      this.tension = Math.min(100, this.tension + 26 * tenMult * dtSec);
 
       this.modeBadge.setText(
-        this.gustPhase === 'ACTIVE' ? 'TARIK! (BAHAYA ANGIN 2x!)' : 'TARIK! (GESEK BENANG DIKI)'
+        this.gustPhase === 'ACTIVE'
+          ? 'TARIK! (BAHAYA ANGIN!)'
+          : dikiAttacking
+            ? 'TARIK! (DIKI MENYERANG)'
+            : 'TARIK! (PELUANG GESEK!)'
       );
-      this.modeBadge.setColor(this.gustPhase === 'ACTIVE' ? '#ff6b6b' : '#ffe066');
+      this.modeBadge.setColor(
+        this.gustPhase === 'ACTIVE'
+          ? '#ff6b6b'
+          : dikiAttacking
+            ? '#ffb74d'
+            : '#ffe066'
+      );
     } else {
-      // ULUR: cools player tension, opponent recovers very slightly
-      this.tension = Math.max(0, this.tension - 34 * dtSec);
-      this.enemyHp = Math.min(100, this.enemyHp + 3.5 * dtSec);
+      // ULUR: cools player tension; Diki pulls aggressively if attacking
+      const enemyRegen = dikiAttacking ? 1.5 : 3.5;
+      this.tension = Math.max(0, this.tension - (dikiAttacking ? 26 : 36) * dtSec);
+      this.enemyHp = Math.min(100, this.enemyHp + enemyRegen * dtSec);
 
-      this.modeBadge.setText('ULUR (MENDINGINKAN BENANG)');
+      this.modeBadge.setText(dikiAttacking ? 'ULUR (TAHAN SERANGAN DIKI)' : 'ULUR (MENDINGINKAN BENANG)');
       this.modeBadge.setColor('#7be382');
     }
 

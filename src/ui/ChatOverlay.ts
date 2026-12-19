@@ -24,6 +24,8 @@ export interface ChatWorldContext {
   location?: string;
   weather?: string;
   recentGossip?: string[];
+  activeQuest?: string;
+  recentActivity?: string;
 }
 
 export interface ChatOverlayOpenOptions {
@@ -94,6 +96,30 @@ export function isTwistEventActive(twist: ChatApiResponse['twistEvent']): boolea
   if (typeof twist === 'string') return twist.trim().length > 0;
   if (typeof twist === 'object') return twist.triggered !== false;
   return false;
+}
+
+function getRizalCallName(profile: NpcProfile): string {
+  switch (profile.id) {
+    case 'datuak_rajo_mudo':
+    case 'anduang_ros':
+    case 'uni_rahmi':
+      return 'Ijal';
+    case 'diki':
+    case 'intan':
+    case 'bagas':
+      return 'Bang Rizal';
+    case 'mak_sati':
+    case 'mak_darman':
+      return 'Nak';
+    case 'rehan':
+    case 'farel':
+    case 'nadya':
+    case 'uda_hendra':
+    case 'tek_yanti':
+      return 'Zal';
+    default:
+      return 'Rizal';
+  }
 }
 
 function runLocalFallback(
@@ -213,14 +239,83 @@ function runLocalFallback(
     Math.round((currentState.affection + affectionDelta) * 10) / 10
   );
 
-  const reply =
-    romanceImpact === 'FLUTTER'
-      ? 'Ih, bisa aja kamu ngomong gitu... jadi salah tingkah kan.'
-      : romanceImpact === 'CREEPY'
-        ? 'Eh, baru juga kenal, jangan gombal dulu dong.'
-        : warmWords
-          ? 'Makasih ya, Rizal. Senang rasanya ngobrol santai begini sama kamu.'
-          : 'Begitu ya, Zal. Pelan-pelan aja di nagari ini, nanti juga makin betah.';
+  const tod = String(worldContext?.timeOfDay ?? worldContext?.timePhase ?? 'SIANG').toUpperCase();
+  const loc = worldContext?.location ?? 'Nagari';
+  const day = worldContext?.day ?? 1;
+  const lastMemory =
+    currentState.memories.length > 0
+      ? currentState.memories[currentState.memories.length - 1]
+      : null;
+  const callName = getRizalCallName(profile);
+  const tier =
+    currentState.friendship >= 80
+      ? 4
+      : currentState.friendship >= 50
+        ? 3
+        : currentState.friendship >= 25
+          ? 2
+          : 1;
+
+  const isGreetingTopic = /\b(halo|hai|assalamualaikum|apa kabar|kabar|pagi|siang|sore|malam)\b/.test(lower);
+  const isFamilyTopic = /\b(keluarga|ibu|ayah|orang tua|kampung|rumah|adat|suku)\b/.test(lower);
+  const isActivityTopic = /\b(sawah|padi|sipak|tari|silek|layangan|landik|kerbau|pacu|alek|lapau|makan|latihan)\b/.test(lower);
+
+  const timeGreeting =
+    tod === 'PAGI'
+      ? 'pagi-pagi begini'
+      : tod === 'SIANG'
+        ? 'siang terik begini'
+        : tod === 'SORE'
+          ? 'sore-sore gini'
+          : 'malam-malam begini';
+
+  let reply: string;
+  if (romanceImpact === 'FLUTTER') {
+    reply =
+      tier >= 3
+        ? `Ih, ${callName}... ngomong gitu bikin salah tingkah aja di ${loc} ${timeGreeting}.`
+        : `Eh, bisa aja kamu ngomong gitu, ${callName}... jadi agak malu kan.`;
+  } else if (romanceImpact === 'CREEPY') {
+    reply = `Eh, baru juga kenal, ${callName}. Santai dulu ya ngobrolnya, jangan gombal buru-buru.`;
+  } else if (isFamilyTopic && tier >= 3 && !isNadya) {
+    reply =
+      profile.isElder
+        ? `Syukurlah kau bertanya soal keluarga dan adat, ${callName}. Urang Minang berpegang pada kaum dan amanah mamak.`
+        : `Kalau soal keluarga dan adat di ${loc}, aku senang bisa cerita terbuka sama ${callName}. Apalagi sudah dekat begini.`;
+  } else if (isActivityTopic) {
+    const actHint = worldContext?.recentActivity
+      ? ` Tadi aku dengar soal ${worldContext.recentActivity}.`
+      : '';
+    reply = profile.isElder
+      ? `Bagus, ${callName}, kegiatan nagari memang harus dijalani sungguh-sungguh di hari ke-${day} ini.${actHint}`
+      : `Seru juga bahas kegiatan ${timeGreeting} di ${loc}, ${callName}!${actHint}`;
+  } else if (isGreetingTopic && currentState.hasMet && lastMemory) {
+    reply = profile.isElder
+      ? `Waalaikumussalam, ${callName}. Masih teringat obrolan kita kemarin soal "${lastMemory.slice(0, 60)}".`
+      : `Eh ${callName}, ketemu lagi di ${loc}! Masih ingat nggak waktu kita bahas soal "${lastMemory.slice(0, 52)}"?`;
+  } else if (warmWords) {
+    if (tier >= 4) {
+      reply = profile.isElder
+        ? `Terima kasih banyak, ${callName}. Hati tua ini tenang melihat budimu makin matang di hari ke-${day}.`
+        : `Makasih banyak, ${callName}! Rasanya selalu nyaman ngobrol panjang sama kamu ${timeGreeting}.`;
+    } else if (tier >= 2) {
+      reply = profile.isElder
+        ? `Bagus tutur katamu, ${callName}. Jaga terus semangatmu belajar di nagari.`
+        : `Makasih, ${callName}! Enak ya ngobrol santai di ${loc} ${timeGreeting}.`;
+    } else {
+      reply = profile.isElder
+        ? `Alhamdulillah, sopan juga kau, ${callName}. Pelan-pelan kenali adat kita di nagari ini.`
+        : `Makasih ya, ${callName}. Senang mulai kenal dan ngobrol sama kamu.`;
+    }
+  } else if (tier >= 3 && lastMemory) {
+    reply = profile.isElder
+      ? `Begitu ya, ${callName}. Sejalan dengan yang pernah kita bicarakan sebelumnya di nagari.`
+      : `Iya juga ya, ${callName}. Jadi ingat obrolan kita waktu itu soal "${lastMemory.slice(0, 50)}".`;
+  } else {
+    reply = profile.isElder
+      ? `Hmm, begitu rupanya, ${callName}. Pelajari baik-baik hidup di nagari selama hari ke-${day} ini.`
+      : `Oh begitu ya, ${callName}. Kalau lagi di ${loc} ${timeGreeting}, santai aja cerita.`;
+  }
 
   return {
     reply,
@@ -391,7 +486,10 @@ class DialogInputDockController {
       });
 
       this.inputEl.addEventListener('keyup', (ev: KeyboardEvent) => {
-        ev.stopPropagation();
+        // Allow keyup to reach Phaser so movement keys never remain stuck as isDown=true.
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+        }
       });
 
       this.inputEl.addEventListener('keypress', (ev: KeyboardEvent) => {

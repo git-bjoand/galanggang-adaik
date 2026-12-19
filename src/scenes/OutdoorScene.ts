@@ -22,6 +22,9 @@ import {
   extractWaypoints,
 } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
+import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
+import { getNpcLocation } from '../data/npcSchedules';
+import { questState } from '../state/QuestState';
 import { DIALOGUES, type DialogLine } from '../data/dialogues';
 import {
   AIUpdateResult,
@@ -258,7 +261,7 @@ export class OutdoorScene extends Phaser.Scene {
   private npcVisuals: NpcVisual[] = [];
   private waterwheelSprite: Phaser.GameObjects.Sprite | null = null;
 
-  private ambientTint!: Phaser.GameObjects.Rectangle;
+  private atmosphere!: DayAtmosphereOverlay;
 
   // Ambient world FX pools
   private riverCumLens: number[] = [];
@@ -305,6 +308,8 @@ export class OutdoorScene extends Phaser.Scene {
   private keySpace!: Phaser.Input.Keyboard.Key;
   private keyF2!: Phaser.Input.Keyboard.Key;
 
+  private lastPlayerX = LANDMARKS.defaultSpawn.x;
+  private lastPlayerY = LANDMARKS.defaultSpawn.y;
   private transitioning = false;
   private audioStarted = false;
   private lateNightWarnedDay = -1;
@@ -847,6 +852,15 @@ export class OutdoorScene extends Phaser.Scene {
     this.createNpcSprite('npc_uda_hendra', LANDMARKS.npcUdaHendra.x, LANDMARKS.npcUdaHendra.y, 'uda_hendra', 'Uda Hendra');
     this.createNpcSprite('npc_niniak_nur', LANDMARKS.npcNiniakNur.x, LANDMARKS.npcNiniakNur.y, 'niniak_nur', 'Niniak Nur');
     this.createNpcSprite('npc_nadya', LANDMARKS.npcNadya.x, LANDMARKS.npcNadya.y, 'nadya', 'Nadya');
+    // Remaining 8 NPCs (visible outdoors whenever their schedule places them in 'outdoor')
+    this.createNpcSprite('npc_tek_yanti', LANDMARKS.lapauInteract.x - 24, LANDMARKS.lapauInteract.y, 'tek_yanti', 'Tek Yanti');
+    this.createNpcSprite('npc_datuak', LANDMARKS.rumahGadangReturn.x - 36, LANDMARKS.rumahGadangReturn.y + 18, 'datuak_rajo_mudo', 'Datuak');
+    this.createNpcSprite('npc_anduang', LANDMARKS.rumahGadangReturn.x + 28, LANDMARKS.rumahGadangReturn.y + 20, 'anduang_ros', 'Anduang Ros');
+    this.createNpcSprite('npc_aulia', LANDMARKS.npcNiniakNur.x - 24, LANDMARKS.npcNiniakNur.y + 12, 'aulia', 'Aulia');
+    this.createNpcSprite('npc_farel', LANDMARKS.surauReturn.x + 28, LANDMARKS.surauReturn.y + 16, 'farel', 'Farel');
+    this.createNpcSprite('npc_bagas', LANDMARKS.surauReturn.x - 26, LANDMARKS.surauReturn.y + 22, 'bagas', 'Bagas');
+    this.createNpcSprite('npc_nisa', LANDMARKS.npcTari.x + 28, LANDMARKS.npcTari.y + 14, 'nisa', 'Nisa');
+    this.createNpcSprite('npc_uni_fitri', LANDMARKS.lapauInteract.x - 56, LANDMARKS.lapauInteract.y - 6, 'uni_fitri', 'Uni Fitri');
 
     // 1. Portal: Rumah Gadang
     this.interactables.push({
@@ -950,7 +964,7 @@ export class OutdoorScene extends Phaser.Scene {
       y: LANDMARKS.sipakTekongCenter.y,
       radius: 56,
       disabledDuringSipak: true,
-      getLabel: () => 'Main Sipak Tekong (AI)',
+      getLabel: () => 'Main Sipak Tekong',
       onInteract: () =>
         this.tryLaunchActivity(
           'sipak_tekong',
@@ -1119,6 +1133,65 @@ export class OutdoorScene extends Phaser.Scene {
           DIALOGUES.npc_nadya?.lines[0]?.text ?? 'Halo, Rizal!'
         ),
     });
+
+    // 16. Tek Yanti (outside Lapau — food purchase remains available outdoors!)
+    this.interactables.push({
+      id: 'npc_tek_yanti',
+      x: LANDMARKS.lapauInteract.x - 24,
+      y: LANDMARKS.lapauInteract.y,
+      radius: 46,
+      disabledDuringSipak: true,
+      getLabel: () => 'Tek Yanti — Beli Nasi Kapau (Rp 500)',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        const lapauLines = DIALOGUES.lapau?.lines ?? [];
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Tek Yanti',
+          npcId: 'tek_yanti',
+          npcExpression: 'happy',
+          text: 'Singgah dulu, Zal! Nasi Kapau hangat (+35 Stamina) cuma Rp 500.',
+          lines: lapauLines.length > 0 ? lapauLines : undefined,
+          confirmLabel: 'Beli Rp 500',
+          onConfirm: () => {
+            if (gameState.spendMoney(500)) {
+              gameState.addMakanan(1);
+              audioEngine.sfxCoin();
+              this.game.events.emit('ui:toast', 'Membeli 1 Makanan Lapau (+35 Stamina). Tekan [5] lalu [E]!', '#a5d6a7');
+            } else {
+              this.game.events.emit('ui:toast', 'Uang tidak cukup (butuh Rp 500)!', '#ef9a9a');
+            }
+          },
+        });
+      },
+    });
+
+    const extraOutdoorNpcs: Array<{ id: string; npcId: NpcId; name: string; key: string; x: number; y: number }> = [
+      { id: 'npc_datuak', npcId: 'datuak_rajo_mudo', name: 'Datuak Rajo Mudo', key: 'npc_datuak', x: LANDMARKS.rumahGadangReturn.x - 36, y: LANDMARKS.rumahGadangReturn.y + 18 },
+      { id: 'npc_anduang', npcId: 'anduang_ros', name: 'Anduang Ros', key: 'npc_anduang', x: LANDMARKS.rumahGadangReturn.x + 28, y: LANDMARKS.rumahGadangReturn.y + 20 },
+      { id: 'npc_aulia', npcId: 'aulia', name: 'Aulia', key: 'npc_aulia', x: LANDMARKS.npcNiniakNur.x - 24, y: LANDMARKS.npcNiniakNur.y + 12 },
+      { id: 'npc_farel', npcId: 'farel', name: 'Farel', key: 'npc_farel', x: LANDMARKS.surauReturn.x + 28, y: LANDMARKS.surauReturn.y + 16 },
+      { id: 'npc_bagas', npcId: 'bagas', name: 'Bagas', key: 'npc_bagas', x: LANDMARKS.surauReturn.x - 26, y: LANDMARKS.surauReturn.y + 22 },
+      { id: 'npc_nisa', npcId: 'nisa', name: 'Nisa', key: 'npc_nisa', x: LANDMARKS.npcTari.x + 28, y: LANDMARKS.npcTari.y + 14 },
+      { id: 'npc_uni_fitri', npcId: 'uni_fitri', name: 'Uni Fitri', key: 'npc_uni_fitri', x: LANDMARKS.lapauInteract.x - 56, y: LANDMARKS.lapauInteract.y - 6 },
+    ];
+    for (const spec of extraOutdoorNpcs) {
+      this.interactables.push({
+        id: spec.id,
+        x: spec.x,
+        y: spec.y,
+        radius: 44,
+        disabledDuringSipak: true,
+        getLabel: () => `Bicara dengan ${spec.name}`,
+        onInteract: () =>
+          this.openOutdoorNpcDialog(
+            spec.npcId,
+            spec.name,
+            'neutral',
+            DIALOGUES[spec.key]?.lines,
+            DIALOGUES[spec.key]?.lines[0]?.text ?? `Halo, Rizal!`
+          ),
+      });
+    }
   }
 
   private openOutdoorNpcDialog(
@@ -1257,11 +1330,10 @@ export class OutdoorScene extends Phaser.Scene {
     cam.startFollow(this.player, true, 0.14, 0.14);
     cam.roundPixels = true;
 
-    this.ambientTint = this.add
-      .rectangle(0, 0, 1280, 720, 0x000000, 0)
-      .setOrigin(0, 0)
-      .setScrollFactor(0)
-      .setDepth(9000);
+    this.atmosphere = new DayAtmosphereOverlay(this, {
+      depth: 9000,
+      intensityScale: 1.0,
+    });
   }
 
   private setupInput(): void {
@@ -1321,6 +1393,16 @@ export class OutdoorScene extends Phaser.Scene {
   }): void => {
     this.refreshSawahTexture();
     this.refreshTimeTint();
+    questState.recordActivityEvent(payload.summary);
+    const mq = questState.evaluateMainQuestTriggers({
+      day: gameState.day,
+      completedActivityId: payload.game,
+      cultureCount: gameState.unlockedCultureIds.length,
+    });
+    if (mq) {
+      if (mq.rewardMoney) gameState.addMoney(mq.rewardMoney);
+      this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!`, '#86efac');
+    }
     this.game.events.emit(
       'ui:toast',
       payload.summary,
@@ -1363,53 +1445,11 @@ export class OutdoorScene extends Phaser.Scene {
     }
   }
 
-  private lerpColor(c1: number, c2: number, t: number): number {
-    const k = Phaser.Math.Clamp(t, 0, 1);
-    const r1 = (c1 >> 16) & 0xff;
-    const g1 = (c1 >> 8) & 0xff;
-    const b1 = c1 & 0xff;
-    const r2 = (c2 >> 16) & 0xff;
-    const g2 = (c2 >> 8) & 0xff;
-    const b2 = c2 & 0xff;
-    const r = Math.round(r1 + (r2 - r1) * k);
-    const g = Math.round(g1 + (g2 - g1) * k);
-    const b = Math.round(b1 + (b2 - b1) * k);
-    return (r << 16) | (g << 8) | b;
-  }
-
   private refreshTimeTint(): void {
-    if (!this.ambientTint) return;
-    const m = gameState.minuteOfDay;
-
-    if (m < 8 * 60 + 30) {
-      // 06:00 -> 08:30: embun pagi hangat memudar ke siang cerah
-      const t = Phaser.Math.Clamp((m - 360) / 150, 0, 1);
-      this.ambientTint.setFillStyle(0xfff4d0, 0.06 * (1 - t));
-      this.lanternBaseAlpha = 0;
-      this.fireflyAlphaScale = 0;
-    } else if (m < 15 * 60 + 30) {
-      // 08:30 -> 15:30: terang maksimal
-      this.ambientTint.setFillStyle(0xffffff, 0);
-      this.lanternBaseAlpha = 0;
-      this.fireflyAlphaScale = 0;
-    } else if (m < 18 * 60 + 30) {
-      // 15:30 -> 18:30: golden hour sore bertahap + lentera mulai menyala
-      const t = Phaser.Math.Clamp((m - 930) / 180, 0, 1);
-      this.ambientTint.setFillStyle(0xff8c38, 0.18 * t);
-      this.lanternBaseAlpha = 0.4 * t;
-      this.fireflyAlphaScale = 0.55 * t;
-    } else if (m < 20 * 60) {
-      // 18:30 -> 20:00: senja menuju malam biru gelap
-      const t = Phaser.Math.Clamp((m - 1110) / 90, 0, 1);
-      this.ambientTint.setFillStyle(this.lerpColor(0xff8c38, 0x141b44, t), 0.18 + 0.18 * t);
-      this.lanternBaseAlpha = 0.4 + 0.36 * t;
-      this.fireflyAlphaScale = 0.55 + 0.4 * t;
-    } else {
-      // 20:00 -> 24:00: malam penuh
-      this.ambientTint.setFillStyle(0x141b44, 0.36);
-      this.lanternBaseAlpha = 0.76;
-      this.fireflyAlphaScale = 0.95;
-    }
+    if (!this.atmosphere) return;
+    const atmo = this.atmosphere.apply(gameState.minuteOfDay);
+    this.lanternBaseAlpha = atmo.lanternAlpha;
+    this.fireflyAlphaScale = atmo.fireflyAlpha;
 
     if (this.lanternBaseAlpha <= 0.01) {
       this.lanternBaseAlpha = 0;
@@ -1515,8 +1555,7 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     if (this.isInputBlocked()) {
-      Phaser.Input.Keyboard.JustDown(this.keyE);
-      Phaser.Input.Keyboard.JustDown(this.keySpace);
+      this.input.keyboard?.resetKeys();
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
@@ -1551,7 +1590,11 @@ export class OutdoorScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
-    audioEngine.setFootsteps(moving, sprinting);
+    const movedDist = Math.hypot(this.player.x - this.lastPlayerX, this.player.y - this.lastPlayerY);
+    this.lastPlayerX = this.player.x;
+    this.lastPlayerY = this.player.y;
+    audioEngine.setFootsteps(moving && movedDist > 0.2, sprinting);
+    this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -1609,6 +1652,8 @@ export class OutdoorScene extends Phaser.Scene {
 
     for (const item of this.interactables) {
       if (this.sipak?.active && item.disabledDuringSipak) continue;
+      const boundNpc = this.npcVisuals.find((n) => n.interactableId === item.id);
+      if (boundNpc && !boundNpc.sprite.visible) continue;
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, item.x, item.y);
       if (d <= item.radius && d < bestDist) {
         best = item;
@@ -1674,6 +1719,16 @@ export class OutdoorScene extends Phaser.Scene {
         this.kincirBarContainer.setVisible(false);
         gameState.consumeStamina(6);
         gameState.setPaddyState('WATERED');
+        questState.recordActivityEvent('Berhasil mengairi sawah dengan Kincir Air.');
+        const mq = questState.evaluateMainQuestTriggers({
+          day: gameState.day,
+          paddyPlantedOrWatered: true,
+          cultureCount: gameState.unlockedCultureIds.length,
+        });
+        if (mq) {
+          if (mq.rewardMoney) gameState.addMoney(mq.rewardMoney);
+          this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!`, '#86efac');
+        }
         audioEngine.sfxWater();
         this.spawnKincirSplashBurst();
         this.game.events.emit(
@@ -1769,6 +1824,7 @@ export class OutdoorScene extends Phaser.Scene {
       }
       gameState.consumeStamina(8);
       gameState.setPaddyState('PLOWED');
+      this.spawnFarmingBurst(0x9c7248, 8);
       audioEngine.sfxHoe();
       this.game.events.emit(
         'ui:toast',
@@ -1789,6 +1845,7 @@ export class OutdoorScene extends Phaser.Scene {
       }
       gameState.consumeStamina(8);
       gameState.setPaddyState('PLANTED');
+      this.spawnFarmingBurst(0x8bc34a, 8);
       audioEngine.sfxInteract();
       this.game.events.emit(
         'ui:toast',
@@ -1828,12 +1885,33 @@ export class OutdoorScene extends Phaser.Scene {
       gameState.consumeStamina(10);
       gameState.addGabah(1);
       gameState.setPaddyState('IDLE');
+      this.spawnFarmingBurst(0xffd54f, 10);
       audioEngine.sfxHarvest();
       this.game.events.emit(
         'ui:toast',
         'Panen berhasil! +1 Gabah Padi. Bawa ke Rangkiang di timur laut!',
         '#ffe082'
       );
+    }
+  }
+
+  private spawnFarmingBurst(color: number, count: number): void {
+    const cx = LANDMARKS.sawahRect.x + LANDMARKS.sawahRect.w * 0.65;
+    const cy = LANDMARKS.sawahRect.y + LANDMARKS.sawahRect.h * 0.5;
+    for (let i = 0; i < count; i++) {
+      const px = cx + Phaser.Math.Between(-28, 28);
+      const py = cy + Phaser.Math.Between(-16, 16);
+      const p = this.add.circle(px, py, Phaser.Math.Between(2, 3), color, 0.95).setDepth(7000);
+      this.tweens.add({
+        targets: p,
+        x: px + Phaser.Math.Between(-18, 18),
+        y: py - Phaser.Math.Between(14, 28),
+        alpha: 0,
+        scale: 0.4,
+        duration: 420,
+        ease: 'Cubic.easeOut',
+        onComplete: () => p.destroy(),
+      });
     }
   }
 
@@ -1849,6 +1927,17 @@ export class OutdoorScene extends Phaser.Scene {
     gameState.consumeGabah(1);
     gameState.addMoney(2500);
     gameState.markActivityDone('nanam_padi');
+    questState.recordActivityEvent('Menyetor gabah hasil panen ke Rangkiang.');
+    const mq = questState.evaluateMainQuestTriggers({
+      day: gameState.day,
+      paddySold: true,
+      completedActivityId: 'nanam_padi',
+      cultureCount: gameState.unlockedCultureIds.length,
+    });
+    if (mq) {
+      if (mq.rewardMoney) gameState.addMoney(mq.rewardMoney);
+      this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!`, '#86efac');
+    }
     gameState.advanceMinutes(
       getActivityDurationMinutes('nanam_padi'),
       getEffectiveClockCap(gameState)
@@ -1893,7 +1982,16 @@ export class OutdoorScene extends Phaser.Scene {
     const timeOfDay = gameState.timeOfDay;
 
     for (const npc of this.npcVisuals) {
-      if (!npc.sprite.visible) continue;
+      const shouldBeOutdoor =
+        getNpcLocation(npc.npcId, timeOfDay) === 'outdoor' &&
+        !(this.sipak?.active && npc.npcId === 'rehan');
+      if (npc.sprite.visible !== shouldBeOutdoor) {
+        npc.sprite.setVisible(shouldBeOutdoor);
+        if (!shouldBeOutdoor) {
+          npc.label.setVisible(false);
+        }
+      }
+      if (!shouldBeOutdoor) continue;
 
       const isTalkingToPlayer = activeDialogNpcId === npc.npcId;
       const res = npc.ai.update({
@@ -1905,17 +2003,43 @@ export class OutdoorScene extends Phaser.Scene {
         paused: false,
       });
 
-      npc.x = res.x;
-      npc.y = res.y;
-      npc.sprite.setPosition(res.x, res.y);
-      npc.sprite.setDepth(res.y);
-      npc.label.setPosition(Math.round(res.x), Math.round(res.y - 46));
+      // Soft NPC-to-NPC separation so villagers don't stack on top of each other
+      let renderX = res.x;
+      let renderY = res.y;
+      if (!isTalkingToPlayer && res.moving) {
+        for (const other of this.npcVisuals) {
+          if (other === npc || !other.sprite.visible) continue;
+          const dx = renderX - other.x;
+          const dy = renderY - other.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 0.1 && dist < 16) {
+            const push = (16 - dist) * 0.25;
+            const nx = renderX + (dx / dist) * push;
+            const ny = renderY + (dy / dist) * push;
+            const tx = Math.floor(nx / TILE_SIZE);
+            const ty = Math.floor(ny / TILE_SIZE);
+            if (this.collisionGrid[ty]?.[tx] === 0) {
+              renderX = nx;
+              renderY = ny;
+            }
+          }
+        }
+      }
+
+      npc.x = renderX;
+      npc.y = renderY;
+      npc.sprite.setPosition(renderX, renderY);
+      npc.sprite.setDepth(renderY);
+      npc.label.setPosition(Math.round(renderX), Math.round(renderY - 46));
+      npc.sprite.anims.timeScale = res.moving
+        ? Math.max(0.75, Math.min(1.25, (OUTDOOR_NPC_SPEEDS[npc.npcId] ?? 42) / 42))
+        : 1.0;
 
       // Keep corresponding InteractableDef live-synced so [E] always follows moving NPCs
       const interactable = this.interactables.find((it) => it.id === npc.interactableId);
       if (interactable) {
-        interactable.x = res.x;
-        interactable.y = res.y;
+        interactable.x = renderX;
+        interactable.y = renderY;
       }
 
       // Directional walk / idle animations
@@ -2518,7 +2642,7 @@ export class OutdoorScene extends Phaser.Scene {
         match.aiTagAccumMs += delta;
         hint = 'AWAS KETANGKAP!';
         if (match.aiTagAccumMs >= AI_AUTO_TAG_MS) {
-          this.finishSipakMatch(false, 'Tertangkap oleh AI Pencari!');
+          this.finishSipakMatch(false, 'Tertangkap oleh Pencari!');
           return;
         }
       } else {
@@ -2550,7 +2674,7 @@ export class OutdoorScene extends Phaser.Scene {
         match.score += 200;
         this.finishSipakMatch(true, 'Berhasil bertahan 60 detik sebagai Pengumpet!');
       } else {
-        this.finishSipakMatch(false, 'Waktu habis! Pengumpet AI berhasil lolos.');
+        this.finishSipakMatch(false, 'Waktu habis! Pengumpet berhasil lolos.');
       }
       return;
     }
@@ -2582,7 +2706,7 @@ export class OutdoorScene extends Phaser.Scene {
     );
     if (dist <= SIPAK_TAG_DIST) {
       match.score = Math.round(300 + match.timeLeftSec * 10);
-      this.finishSipakMatch(true, 'Berhasil menangkap Pengumpet AI!');
+      this.finishSipakMatch(true, 'Berhasil menangkap Pengumpet!');
     }
   }
 

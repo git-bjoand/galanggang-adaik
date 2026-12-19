@@ -4,6 +4,9 @@ import { LANDMARKS } from '../data/outdoorLayout';
 import { DIALOGUES } from '../data/dialogues';
 import type { CharacterId } from '../data/characters';
 import { audioEngine } from '../audio/AudioEngine';
+import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
+import { getNpcLocation } from '../data/npcSchedules';
+import type { NpcId } from '../data/npcProfiles';
 
 interface LapauHotspot {
   id: 'tek_yanti' | 'npc' | 'exit';
@@ -58,6 +61,8 @@ export class LapauScene extends Phaser.Scene {
   private promptText!: Phaser.GameObjects.Text;
 
   private transitioning = false;
+  private lastPlayerX = 0;
+  private lastPlayerY = 0;
 
   constructor() {
     super({ key: 'LapauScene' });
@@ -87,10 +92,14 @@ export class LapauScene extends Phaser.Scene {
     this.buildPlayer();
     this.buildPrompt();
     this.setupInput();
+    const atmo = new DayAtmosphereOverlay(this, { depth: 520, intensityScale: 0.28, width: ROOM_W + 200, height: ROOM_H + 200 });
+    atmo.apply(gameState.minuteOfDay);
+    const unsubAtmo = gameState.onChange(() => atmo.apply(gameState.minuteOfDay));
 
     this.physics.add.collider(this.player, this.walls);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      unsubAtmo();
       audioEngine.setFootsteps(false);
     });
   }
@@ -153,23 +162,8 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private buildIndoorNpcs(): void {
-    // 1. Tek Yanti behind the left counter (interactable from in front of counter!)
-    const tyX = nx(0.26);
-    const tyY = ny(0.47);
-    this.addNpcVisual('tek_yanti', 'Tek Yanti', tyX, tyY, ny(0.44));
-    this.hotspots.push({
-      id: 'tek_yanti',
-      label: 'Tek Yanti — Beli Nasi Kapau',
-      x: tyX,
-      y: ny(0.6),
-      radius: 40,
-      npcId: 'tek_yanti',
-      npcName: 'Tek Yanti',
-      dialogueKey: 'lapau',
-      promptY: ny(0.32),
-    });
-
-    // 2. Nisa beside the counter
+    // Tek Yanti is stationed outside Lapau so food purchase works outdoors.
+    // Only spawn Nisa & Uni Fitri inside when their schedule places them in 'lapau'.
     const nisaX = nx(0.455);
     const nisaY = ny(0.545);
     this.addNpcVisual('nisa', 'Nisa', nisaX, nisaY);
@@ -185,7 +179,6 @@ export class LapauScene extends Phaser.Scene {
       promptY: Math.max(14, nisaY - 54),
     });
 
-    // 3. Uni Fitri near the center-front wooden table
     const fitriX = nx(0.74);
     const fitriY = ny(0.665);
     this.addNpcVisual('uni_fitri', 'Uni Fitri', fitriX, fitriY);
@@ -273,12 +266,18 @@ export class LapauScene extends Phaser.Scene {
   }
 
   private isInputBlocked(): boolean {
-    return this.transitioning || Boolean(this.registry.get('uiModalOpen'));
+    const closedAt = Number(this.registry.get('uiModalClosedAt') ?? 0);
+    return (
+      this.transitioning ||
+      Boolean(this.registry.get('uiModalOpen')) ||
+      Date.now() - closedAt < 180
+    );
   }
 
   update(_time: number, delta: number): void {
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     if (this.isInputBlocked()) {
+      this.input.keyboard?.resetKeys();
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
@@ -299,7 +298,17 @@ export class LapauScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
-    audioEngine.setFootsteps(moving, sprinting);
+    const movedDist = Math.hypot(this.player.x - this.lastPlayerX, this.player.y - this.lastPlayerY);
+    this.lastPlayerX = this.player.x;
+    this.lastPlayerY = this.player.y;
+    audioEngine.setFootsteps(moving && movedDist > 0.2, sprinting);
+    this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
+
+    for (const npc of this.npcs) {
+      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'lapau';
+      npc.sprite.setVisible(present);
+      if (!present) npc.label.setVisible(false);
+    }
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -336,6 +345,9 @@ export class LapauScene extends Phaser.Scene {
     let best: LapauHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
+      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'lapau') {
+        continue;
+      }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
       if (d <= h.radius && d < bestDist) {
         best = h;

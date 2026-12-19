@@ -55,6 +55,46 @@ export interface ServerSocialUpdate {
   hasMet?: boolean;
 }
 
+export interface FriendshipBehaviorTier {
+  min: number;
+  max: number;
+  label: string;
+  guidance: string;
+}
+
+export function getFriendshipBehaviorTier(friendship: number): FriendshipBehaviorTier {
+  if (friendship >= 80) {
+    return {
+      min: 80,
+      max: 100,
+      label: 'Sangat Dekat',
+      guidance: 'Sangat dekat, lebih terbuka, hangat, dan penuh perhatian kepada Rizal.',
+    };
+  }
+  if (friendship >= 50) {
+    return {
+      min: 50,
+      max: 79,
+      label: 'Dekat',
+      guidance: 'Cerita pribadi, keluarga, dan sesekali mengajak bertemu.',
+    };
+  }
+  if (friendship >= 25) {
+    return {
+      min: 25,
+      max: 49,
+      label: 'Mulai Akrab',
+      guidance: 'Mulai akrab, membahas aktivitas sehari-hari dan kabar nagari.',
+    };
+  }
+  return {
+    min: 0,
+    max: 24,
+    label: 'Baru Kenal',
+    guidance: 'Baru kenal, percakapan sederhana, sopan, belum terlalu terbuka.',
+  };
+}
+
 export type SocialChangeListener = (npcId: string | '*', state: NpcSocialState | null) => void;
 
 function clamp(value: number, min: number, max: number): number {

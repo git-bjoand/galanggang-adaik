@@ -199,7 +199,7 @@ export const OUTDOOR_ACTIVITY_ZONES: Readonly<Record<string, ActivityZone>> = {
   },
 };
 
-export const OUTDOOR_NPC_SCHEDULES: Readonly<Partial<Record<NpcId, NpcScheduleMap>>> = {
+export const OUTDOOR_NPC_SCHEDULES: Readonly<Record<NpcId, NpcScheduleMap>> = {
   uni_rahmi: {
     PAGI: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
     SIANG: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
@@ -254,9 +254,57 @@ export const OUTDOOR_NPC_SCHEDULES: Readonly<Partial<Record<NpcId, NpcScheduleMa
     SORE: OUTDOOR_ACTIVITY_ZONES.plazaSouth,
     MALAM: OUTDOOR_ACTIVITY_ZONES.gapura,
   },
+  datuak_rajo_mudo: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapau,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+  },
+  anduang_ros: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SORE: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+  },
+  aulia: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.rumah5,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SORE: OUTDOOR_ACTIVITY_ZONES.rangkiang,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.rumah5,
+  },
+  farel: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.surau,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapangan,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.surau,
+  },
+  bagas: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.surau,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.kebunSurau,
+    SORE: OUTDOOR_ACTIVITY_ZONES.surau,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.surau,
+  },
+  tek_yanti: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapau,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.lapau,
+  },
+  nisa: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    SORE: OUTDOOR_ACTIVITY_ZONES.rumahGadang,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.lapau,
+  },
+  uni_fitri: {
+    PAGI: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.lapau,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapau,
+    MALAM: OUTDOOR_ACTIVITY_ZONES.rumah1,
+  },
 };
 
-export const OUTDOOR_NPC_SPEEDS: Readonly<Partial<Record<NpcId, number>>> = {
+export const OUTDOOR_NPC_SPEEDS: Readonly<Record<NpcId, number>> = {
   uni_rahmi: 43,
   rehan: 47,
   mak_darman: 39,
@@ -266,6 +314,14 @@ export const OUTDOOR_NPC_SPEEDS: Readonly<Partial<Record<NpcId, number>>> = {
   uda_hendra: 42,
   niniak_nur: 38,
   nadya: 44,
+  datuak_rajo_mudo: 34,
+  anduang_ros: 33,
+  aulia: 42,
+  farel: 46,
+  bagas: 41,
+  tek_yanti: 36,
+  nisa: 43,
+  uni_fitri: 40,
 };
 
 const NPC_GREETING_PACKS: Readonly<Record<NpcId, NpcGreetingPack>> = {

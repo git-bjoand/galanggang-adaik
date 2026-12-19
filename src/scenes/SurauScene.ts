@@ -6,6 +6,10 @@ import { DIALOGUES } from '../data/dialogues';
 import type { CharacterId } from '../data/characters';
 import { canSleepAtSurau } from '../data/timeRules';
 import { getCaritoForDay } from '../data/caritoSubuh';
+import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
+import { getNpcLocation } from '../data/npcSchedules';
+import { questState } from '../state/QuestState';
+import type { NpcId } from '../data/npcProfiles';
 import type { PaddyState } from '../state/GameState';
 
 interface SurauHotspot {
@@ -65,6 +69,8 @@ export class SurauScene extends Phaser.Scene {
   private promptText!: Phaser.GameObjects.Text;
 
   private busy = false;
+  private lastPlayerX = 0;
+  private lastPlayerY = 0;
   private cutsceneActive = false;
   private cutsceneFinishing = false;
   private cutsceneFromPassout = false;
@@ -125,10 +131,14 @@ export class SurauScene extends Phaser.Scene {
     this.buildPlayer();
     this.buildPrompt();
     this.setupInput();
+    const atmo = new DayAtmosphereOverlay(this, { depth: 520, intensityScale: 0.28, width: ROOM_W + 200, height: ROOM_H + 200 });
+    atmo.apply(gameState.minuteOfDay);
+    const unsubAtmo = gameState.onChange(() => atmo.apply(gameState.minuteOfDay));
 
     this.physics.add.collider(this.player, this.walls);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      unsubAtmo();
       audioEngine.setFootsteps(false);
       this.cleanupCutsceneResources();
       this.cutsceneActive = false;
@@ -405,8 +415,7 @@ export class SurauScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     if (this.isInputBlocked()) {
-      Phaser.Input.Keyboard.JustDown(this.keyE);
-      Phaser.Input.Keyboard.JustDown(this.keySpace);
+      this.input.keyboard?.resetKeys();
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
@@ -427,7 +436,17 @@ export class SurauScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
-    audioEngine.setFootsteps(moving, sprinting);
+    const movedDist = Math.hypot(this.player.x - this.lastPlayerX, this.player.y - this.lastPlayerY);
+    this.lastPlayerX = this.player.x;
+    this.lastPlayerY = this.player.y;
+    audioEngine.setFootsteps(moving && movedDist > 0.2, sprinting);
+    this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
+
+    for (const npc of this.npcs) {
+      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'surau';
+      npc.sprite.setVisible(present);
+      if (!present) npc.label.setVisible(false);
+    }
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -464,6 +483,9 @@ export class SurauScene extends Phaser.Scene {
     let best: SurauHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
+      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'surau') {
+        continue;
+      }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
       if (d <= h.radius && d < bestDist) {
         best = h;
@@ -960,6 +982,7 @@ export class SurauScene extends Phaser.Scene {
               : '';
         const passoutMsg = this.cutsceneFromPassout ? ' (Ketiduran semalam: stamina 70%)' : '';
 
+        questState.markCaritoSubuhDone(gameState.day);
         this.game.events.emit(
           'ui:toast',
           `Pagi Hari ke-${gameState.day} (06:00) — Carito Subuh selesai!${passoutMsg}${paddyMsg}`,

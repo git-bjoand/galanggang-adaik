@@ -99,6 +99,16 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('occluder-tree-plaza', 'assets/occluders/occluder-tree-plaza.png');
     this.load.json('outdoor-collision', 'assets/maps/outdoor-collision.json');
     this.load.json('tari-beatmap', 'assets/beatmaps/tari-gelombang.json');
+    for (const heroId of [
+      'hero_hatta',
+      'hero_bonjol',
+      'hero_rasuna',
+      'hero_rohana',
+      'hero_agus_salim',
+      'hero_sjahrir',
+    ]) {
+      this.load.image(`culture-${heroId}`, `assets/heroes/${heroId}.jpg`);
+    }
   }
 
   create(): void {

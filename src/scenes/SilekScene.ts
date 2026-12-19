@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
 import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
+import { renderMinigameResultCard } from '../ui/MinigameResultCard';
 
 type SilekMoveKey = 'A' | 'W' | 'S' | 'D' | 'SPACE';
 type SilekStance =
@@ -832,64 +833,21 @@ export class SilekScene extends Phaser.Scene {
   }
 
   private showResultOverlay(won: boolean): void {
-    const container = this.add.container(0, 0).setDepth(50);
-    container.add(this.add.rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0x0b0705, 0.78));
-
-    container.add(
-      this.add
-        .rectangle(VIEW_W / 2, VIEW_H / 2, 376, 224, 0x22140d, 0.98)
-        .setStrokeStyle(3, won ? 0xf5c84c : 0xe05a4f)
-    );
-
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 98, won ? 'LATIHAN SILEK LULUS!' : 'LATIHAN SILEK GAGAL', {
-          fontFamily: 'monospace',
-          fontSize: '19px',
-          fontStyle: 'bold',
-          color: won ? '#ffe066' : '#ff7b72',
-        })
-        .setOrigin(0.5)
-    );
-
-    const lines = [
-      `Ronde Selesai: ${won ? 3 : this.roundIndex} / 3`,
-      `Sisa Nyawa   : ${this.lives} / 3`,
-      won
-        ? 'Hadiah       : +Rp 1.500 & Gelar Pandeka Muda!'
-        : 'Tips         : Hafalkan irama dan arah jurus Mak Sati!',
-    ];
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 174, lines.join('\n'), {
-          fontFamily: 'monospace',
-          fontSize: '12px',
-          color: '#f7ecd2',
-          align: 'center',
-          lineSpacing: 8,
-        })
-        .setOrigin(0.5)
-    );
-
-    const promptText = won
-      ? '[E / Space] Kembali ke Nagari'
-      : '[R] Latihan Lagi   •   [E / Space] Kembali ke Nagari';
-    const prompt = this.add
-      .text(VIEW_W / 2, 260, promptText, {
-        fontFamily: 'monospace',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-      })
-      .setOrigin(0.5);
-    container.add(prompt);
-
-    this.tweens.add({
-      targets: prompt,
-      alpha: 0.45,
-      duration: 550,
-      yoyo: true,
-      repeat: -1,
+    renderMinigameResultCard(this, {
+      won,
+      title: won ? 'LATIHAN SILEK LULUS!' : 'LATIHAN SILEK GAGAL',
+      rows: [
+        { label: 'Ronde Selesai', value: `${won ? 3 : this.roundIndex} / 3` },
+        { label: 'Sisa Nyawa', value: `${this.lives} / 3` },
+        won
+          ? { label: 'Hadiah', value: '+Rp 1.500 & Gelar Pandeka Muda!' }
+          : { label: 'Tips', value: 'Hafalkan irama & arah jurus Mak Sati!' },
+      ],
+      promptText: won
+        ? '[E / Space] Kembali ke Nagari'
+        : '[R] Latihan Lagi   •   [E / Space] Kembali ke Nagari',
+      viewWidth: VIEW_W,
+      viewHeight: VIEW_H,
     });
   }
 

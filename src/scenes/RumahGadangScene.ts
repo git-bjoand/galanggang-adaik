@@ -5,6 +5,9 @@ import { LANDMARKS } from '../data/outdoorLayout';
 import { DIALOGUES } from '../data/dialogues';
 import type { CharacterId } from '../data/characters';
 import { audioEngine } from '../audio/AudioEngine';
+import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
+import { getNpcLocation } from '../data/npcSchedules';
+import type { NpcId } from '../data/npcProfiles';
 
 interface MuseumHotspot {
   id: string;
@@ -61,6 +64,9 @@ export class RumahGadangScene extends Phaser.Scene {
   private promptBg!: Phaser.GameObjects.Rectangle;
 
   private transitioning = false;
+  private lastPlayerX = 0;
+  private lastPlayerY = 0;
+  private atmosphere!: DayAtmosphereOverlay;
   private unsubscribeState: (() => void) | null = null;
 
   constructor() {
@@ -92,11 +98,14 @@ export class RumahGadangScene extends Phaser.Scene {
     this.buildPlayer();
     this.buildPrompt();
     this.setupInput();
+    this.atmosphere = new DayAtmosphereOverlay(this, { depth: 520, intensityScale: 0.28, width: ROOM_W + 200, height: ROOM_H + 200 });
+    this.atmosphere.apply(gameState.minuteOfDay);
 
     this.physics.add.collider(this.player, this.walls);
 
     this.unsubscribeState = gameState.onChange(() => {
       this.refreshUnlockedBadges();
+      this.atmosphere.apply(gameState.minuteOfDay);
     });
     this.refreshUnlockedBadges();
 
@@ -404,8 +413,7 @@ export class RumahGadangScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     if (this.isInputBlocked()) {
-      Phaser.Input.Keyboard.JustDown(this.keyE);
-      Phaser.Input.Keyboard.JustDown(this.keySpace);
+      this.input.keyboard?.resetKeys();
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
@@ -426,7 +434,11 @@ export class RumahGadangScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
-    audioEngine.setFootsteps(moving, sprinting);
+    const movedDist = Math.hypot(this.player.x - this.lastPlayerX, this.player.y - this.lastPlayerY);
+    this.lastPlayerX = this.player.x;
+    this.lastPlayerY = this.player.y;
+    audioEngine.setFootsteps(moving && movedDist > 0.2, sprinting);
+    this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -447,8 +459,14 @@ export class RumahGadangScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Floating NPC name tags when nearby
+    // Floating NPC name tags & schedule presence sync
     for (const npc of this.npcs) {
+      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'rumah_gadang';
+      npc.sprite.setVisible(present);
+      if (!present) {
+        npc.label.setVisible(false);
+        continue;
+      }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
       npc.label.setVisible(dist <= 58);
     }
@@ -463,6 +481,9 @@ export class RumahGadangScene extends Phaser.Scene {
     let best: MuseumHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
+      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'rumah_gadang') {
+        continue;
+      }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
       if (d <= h.radius && d < bestDist) {
         best = h;

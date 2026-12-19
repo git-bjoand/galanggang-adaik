@@ -11,6 +11,9 @@ import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
 import { isStoryClockLocked } from '../data/timeRules';
 import type { DialogLine, DialogSide } from '../data/dialogues';
 import { audioEngine } from '../audio/AudioEngine';
+import { questState } from '../state/QuestState';
+import { FREE_DAYS, MAIN_QUESTS } from '../data/mainQuests';
+import { SIDE_QUESTS } from '../data/sideQuests';
 import {
   chatOverlay,
   formatSignedDelta,
@@ -101,7 +104,7 @@ const HOTBAR_ITEMS: HotbarItemSpec[] = [
 ];
 
 const CHECKLIST_ITEMS: Array<{ id: ActivityId; label: string; place: string }> = [
-  { id: 'sipak_tekong', label: 'Sipak Tekong (AI)', place: 'Lapangan' },
+  { id: 'sipak_tekong', label: 'Sipak Tekong', place: 'Lapangan' },
   { id: 'tari_gelombang', label: 'Tari Gelombang', place: 'Hlm. R. Gadang' },
   { id: 'nanam_padi', label: 'Nanam Padi', place: 'Sawah -> Rangkiang' },
   { id: 'pacu_kabau', label: 'Pacu Kabau', place: 'Dekat Sawah' },
@@ -115,6 +118,8 @@ const TIME_COLORS: Record<TimeOfDay, number> = {
   SORE: 0xffa726,
   MALAM: 0x90caf9,
 };
+
+const PORTRAIT_FRONT_FACING = new Set<CharacterId>(['diki', 'mak_darman', 'uda_hendra']);
 
 const BOUNCE_EXPRESSIONS = new Set([
   'happy',
@@ -163,10 +168,13 @@ export class UIScene extends Phaser.Scene {
   private muteLabel!: Phaser.GameObjects.Text;
   private checklistBtnLabel!: Phaser.GameObjects.Text;
 
-  // Checklist panel
+  // Checklist / 4-Tab Jurnal panel
   private checklistPanel!: Phaser.GameObjects.Container;
   private checklistRows: Phaser.GameObjects.Text[] = [];
   private checklistCultureText!: Phaser.GameObjects.Text;
+  private journalTab: 'main' | 'side' | 'agenda' | 'buku' = 'main';
+  private journalTabBtns: Array<{ id: 'main' | 'side' | 'agenda' | 'buku'; rect: Phaser.GameObjects.Rectangle; label: Phaser.GameObjects.Text }> = [];
+  private journalHeaderText!: Phaser.GameObjects.Text;
   private checklistOpen = false;
 
   // Bottom hotbar
@@ -254,6 +262,7 @@ export class UIScene extends Phaser.Scene {
 
   private unsubscribeState: (() => void) | null = null;
   private unsubscribeSocial: (() => void) | null = null;
+  private unsubscribeQuest: (() => void) | null = null;
   private hudVisible = true;
 
   private handleScaleResize = (): void => {
@@ -286,6 +295,9 @@ export class UIScene extends Phaser.Scene {
     this.unsubscribeState = gameState.onChange(() => {
       this.refreshUI();
     });
+    this.unsubscribeQuest = questState.onChange(() => {
+      this.refreshUI();
+    });
 
     this.unsubscribeSocial = socialState.onChange((changedNpcId) => {
       if (
@@ -316,6 +328,10 @@ export class UIScene extends Phaser.Scene {
       if (this.unsubscribeSocial) {
         this.unsubscribeSocial();
         this.unsubscribeSocial = null;
+      }
+      if (this.unsubscribeQuest) {
+        this.unsubscribeQuest();
+        this.unsubscribeQuest = null;
       }
     });
   }
@@ -489,40 +505,75 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildChecklistPanel(): void {
-    this.checklistPanel = this.add.container(388, 59).setDepth(150).setVisible(false);
+    this.checklistPanel = this.add.container(372, 59).setDepth(150).setVisible(false);
 
-    const bg = this.createPanelBg(0, 0, 260, 154, 0x1e110b, 0xd4a442, 0.96);
-    const title = this.add.text(10, 6, 'CHECKLIST AKTIVITAS NAGARI', {
+    const bg = this.createPanelBg(0, 0, 262, 168, 0x1e110b, 0xd4a442, 0.96);
+    this.journalHeaderText = this.add.text(10, 6, 'JURNAL NAGARI', {
       fontFamily: 'monospace',
-      fontSize: '9px',
+      fontSize: '8.5px',
       color: '#ffd875',
       fontStyle: 'bold',
     });
 
-    const divider = this.add.rectangle(10, 20, 240, 1, 0x735234).setOrigin(0, 0);
-    this.checklistPanel.add([bg, title, divider]);
+    const tabs: Array<{ id: 'main' | 'side' | 'agenda' | 'buku'; label: string }> = [
+      { id: 'main', label: 'Main' },
+      { id: 'side', label: 'Side' },
+      { id: 'agenda', label: 'Agenda' },
+      { id: 'buku', label: 'Buku' },
+    ];
+    this.journalTabBtns = [];
+    this.checklistPanel.add([bg, this.journalHeaderText]);
+
+    tabs.forEach((t, idx) => {
+      const tx = 10 + idx * 61;
+      const rect = this.add
+        .rectangle(tx, 20, 58, 15, 0x352016, 1)
+        .setOrigin(0, 0)
+        .setStrokeStyle(1, 0x87623d)
+        .setInteractive({ useHandCursor: true });
+      const label = this.add
+        .text(tx + 29, 27.5, t.label, {
+          fontFamily: 'monospace',
+          fontSize: '7px',
+          color: '#e8d5b5',
+          fontStyle: 'bold',
+        })
+        .setOrigin(0.5);
+      rect.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+        pointer.event?.stopPropagation();
+        audioEngine.sfxInteract();
+        this.journalTab = t.id;
+        this.refreshUI();
+      });
+      this.journalTabBtns.push({ id: t.id, rect, label });
+      this.checklistPanel.add([rect, label]);
+    });
+
+    const divider = this.add.rectangle(10, 38, 242, 1, 0x735234).setOrigin(0, 0);
+    this.checklistPanel.add(divider);
 
     this.checklistRows = [];
-    CHECKLIST_ITEMS.forEach((item, idx) => {
-      const row = this.add.text(10, 26 + idx * 15, `[ ] ${item.label}`, {
+    for (let i = 0; i < 6; i++) {
+      const row = this.add.text(10, 43 + i * 16, '', {
         fontFamily: 'monospace',
-        fontSize: '8px',
+        fontSize: '7.5px',
         color: '#e8d5b5',
+        wordWrap: { width: 242 },
       });
       this.checklistRows.push(row);
       this.checklistPanel.add(row);
-    });
+    }
 
-    const div2 = this.add.rectangle(10, 119, 240, 1, 0x735234).setOrigin(0, 0);
-    this.checklistCultureText = this.add.text(10, 123, 'Buku Budaya: 0/10 (Rumah Gadang)', {
+    const div2 = this.add.rectangle(10, 141, 242, 1, 0x735234).setOrigin(0, 0);
+    this.checklistCultureText = this.add.text(10, 145, '', {
       fontFamily: 'monospace',
-      fontSize: '8px',
+      fontSize: '7.5px',
       color: '#ffd875',
     });
 
-    const controlsText = this.add.text(10, 137, 'WASD:Gerak Shift:Lari E:Aksi B:Buku', {
+    const controlsText = this.add.text(10, 156, 'WASD:Gerak Shift:Lari E:Aksi C:Jurnal B:Buku', {
       fontFamily: 'monospace',
-      fontSize: '7px',
+      fontSize: '6.5px',
       color: '#b89f82',
     });
 
@@ -629,7 +680,7 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5, 0);
 
     this.sipakSubText = this.add
-      .text(130, 34, 'AI: PATROL | [F2] Sensor: OFF', {
+      .text(130, 34, 'Status: Mencari | [F2] Debug: OFF', {
         fontFamily: 'monospace',
         fontSize: '8px',
         color: '#f2d2b6',
@@ -753,7 +804,7 @@ export class UIScene extends Phaser.Scene {
     this.dialogAffectionGroup.add([affHeart, affTrack, this.dialogAffFill, this.dialogAffVal]);
 
     this.dialogAiStatusText = this.add
-      .text(506, 245, 'Obrolan AI', {
+      .text(506, 245, '', {
         fontFamily: 'monospace',
         fontSize: '6px',
         color: '#c9a86a',
@@ -1253,10 +1304,21 @@ export class UIScene extends Phaser.Scene {
     return this.encycOpen || this.currentDialog !== null || chatOverlay.isOpen();
   }
 
+  private resetAllSceneKeys(): void {
+    const activeScenes = this.game?.scene?.getScenes(true) ?? [];
+    for (const s of activeScenes) {
+      s.input?.keyboard?.resetKeys();
+    }
+    this.input.keyboard?.resetKeys();
+  }
+
   private syncModalRegistry(): void {
     const prevOpen = Boolean(this.registry.get('uiModalOpen'));
     const open = this.isModalOpen();
     this.registry.set('uiModalOpen', open);
+    if (prevOpen !== open) {
+      this.resetAllSceneKeys();
+    }
     if (prevOpen && !open) {
       this.registry.set('uiModalClosedAt', Date.now());
     }
@@ -1303,6 +1365,7 @@ export class UIScene extends Phaser.Scene {
       this.tweens.killTweensOf(img);
       img.setPosition(baseX, baseY);
       img.setAngle(0);
+      img.setFlipX(isRightSlot && !PORTRAIT_FRONT_FACING.has(charId));
       img.setTint(isActive ? 0xffffff : 0x999999);
       img.setAlpha(isActive ? 1 : 0.88);
       img.setVisible(true);
@@ -1468,7 +1531,10 @@ export class UIScene extends Phaser.Scene {
       const sukuX = this.dialogSpeakerTag.x + desiredW + 5;
       this.dialogSukuBg.setPosition(sukuX, 227);
       this.dialogSukuText.setPosition(sukuX + 5, 229);
-      const sukuW = Math.max(46, Math.ceil(this.dialogSukuText.width + 10));
+      const sukuW = Math.min(
+        Math.max(46, Math.ceil(this.dialogSukuText.width + 10)),
+        Math.max(46, 468 - sukuX)
+      );
       this.dialogSukuBg.setSize(sukuW, 13).setScale(1, 1).updateDisplayOrigin();
     }
   }
@@ -1483,6 +1549,7 @@ export class UIScene extends Phaser.Scene {
     if (llmMode !== undefined) {
       this.dialogLastLlmMode = llmMode;
     }
+    void this.dialogLastLlmMode;
 
     // Suku badge (Nadya pre-reveal: ???, post-reveal: Chaniago (Sasuku))
     if (profile.sukuHidden && !state.sukuRevealed) {
@@ -1532,7 +1599,7 @@ export class UIScene extends Phaser.Scene {
       this.dialogAffVal.setText(state.affection.toFixed(1));
     }
 
-    // Subtle AI / Carito Subuh mode indicator
+    // Subtle Carito Subuh / status label (no technical "AI" labels shown to players)
     if (this.caritoState) {
       if (this.caritoState.phase === 'story') {
         this.dialogAiStatusText.setText('Carito Subuh');
@@ -1544,14 +1611,15 @@ export class UIScene extends Phaser.Scene {
         this.dialogAiStatusText.setText('Carito Selesai');
         this.dialogAiStatusText.setColor('#86efac');
       }
-    } else if (this.dialogLastLlmMode === 'offline_fallback') {
-      this.dialogAiStatusText.setText('Mode Lokal');
-      this.dialogAiStatusText.setColor('#b89f82');
-    } else if (this.dialogInAiChat) {
-      this.dialogAiStatusText.setText('AI Aktif');
-      this.dialogAiStatusText.setColor('#86efac');
     } else {
-      this.dialogAiStatusText.setText('Ngobrol AI');
+      const fTier = state.friendship >= 80
+        ? 'Sangat Dekat'
+        : state.friendship >= 50
+          ? 'Dekat'
+          : state.friendship >= 25
+            ? 'Mulai Akrab'
+            : 'Baru Kenal';
+      this.dialogAiStatusText.setText(fTier);
       this.dialogAiStatusText.setColor('#c9a86a');
     }
   }
@@ -1588,13 +1656,23 @@ export class UIScene extends Phaser.Scene {
       });
     }
 
-    if (npcId === 'nadya' && !state.sukuRevealed) {
+    // Non-spoiler topic suggestions unlocked by friendship tier (no Tanya Suku button for Nadya!)
+    if (state.friendship >= 50 && npcId !== 'nadya') {
       chips.push({
-        label: '? Tanya Suku',
-        variant: 'suku',
+        label: 'Cerita Keluarga & Adat',
+        variant: 'secondary',
         onClick: () => {
           if (this.dialogChatBusy) return;
-          void this.handleDialogChatSubmit('Eh Nad, ngomong-ngomong suku kamu apa?');
+          void this.handleDialogChatSubmit('Boleh cerita sedikit soal keluarga atau adat di sini?');
+        },
+      });
+    } else if (npcId === 'nadya' && state.friendship >= 50 && state.sukuRevealed) {
+      chips.push({
+        label: 'Ngobrol Santai',
+        variant: 'secondary',
+        onClick: () => {
+          if (this.dialogChatBusy) return;
+          void this.handleDialogChatSubmit('Gimana kabar kamu hari ini, Nad? Ada info seru di nagari?');
         },
       });
     }
@@ -1869,7 +1947,43 @@ export class UIScene extends Phaser.Scene {
     this.dialogRightPortraitChar = null;
 
     if (validNpcId) {
+      const priorState = socialState.getState(validNpcId);
+      const alreadyMet = priorState.hasMet;
+      const profile = getNpcProfile(validNpcId);
+      // Do not replay multi-line introduction dialogs every time after the first meeting
+      if (alreadyMet && !payload.onConfirm && payload.lines && payload.lines.length > 2 && profile) {
+        const lastMem = priorState.memories[priorState.memories.length - 1];
+        const tod = gameState.timeOfDay;
+        const callName =
+          validNpcId === 'datuak_rajo_mudo' ||
+          validNpcId === 'anduang_ros' ||
+          validNpcId === 'uni_rahmi'
+            ? 'Ijal'
+            : validNpcId === 'diki' || validNpcId === 'intan' || validNpcId === 'bagas'
+              ? 'Bang Rizal'
+              : 'Zal';
+        const returnText = lastMem
+          ? `Eh ${callName}, ketemu lagi di ${tod.toLowerCase()} hari! Masih ingat obrolan kita soal "${lastMem.slice(0, 58)}"? Ada yang mau diceritakan?`
+          : profile.greetingLocal || `Halo lagi, ${callName}! Ada yang ingin dibahas hari ini?`;
+        this.dialogLines = [
+          {
+            speaker: profile.name,
+            text: returnText,
+            side: 'right',
+            expression: priorState.friendship >= 50 ? 'happy' : 'neutral',
+          },
+        ];
+      }
       socialState.markMet(validNpcId);
+      questState.recordNpcMet(validNpcId);
+      const completedMq = questState.evaluateMainQuestTriggers({
+        day: gameState.day,
+        cultureCount: gameState.unlockedCultureIds.length,
+      });
+      if (completedMq) {
+        if (completedMq.rewardMoney) gameState.addMoney(completedMq.rewardMoney);
+        this.showToast(`Misi Utama Selesai: ${completedMq.title}!`, '#86efac');
+      }
       this.registry.set('activeDialogNpcId', validNpcId);
       audioEngine.setFootsteps(false);
     } else {
@@ -1899,9 +2013,10 @@ export class UIScene extends Phaser.Scene {
         onFocusChange: (focused) => {
           if (focused) {
             this.input.keyboard?.disableGlobalCapture();
-            this.input.keyboard?.resetKeys();
+            this.resetAllSceneKeys();
           } else {
             this.input.keyboard?.enableGlobalCapture();
+            this.resetAllSceneKeys();
           }
         },
       });
@@ -2073,6 +2188,8 @@ export class UIScene extends Phaser.Scene {
           timePhase: gameState.timeOfDay,
           timeOfDay: gameState.timeOfDay,
           location: gameState.location,
+          activeQuest: questState.getActiveMainQuest(gameState.day)?.title ?? undefined,
+          recentActivity: questState.lastActivityEvent ?? undefined,
         },
         socialStateSnapshot: currentSnapshot,
         sessionHistory: historyForRequest,
@@ -2443,9 +2560,10 @@ export class UIScene extends Phaser.Scene {
       onFocusChange: (focused) => {
         if (focused) {
           this.input.keyboard?.disableGlobalCapture();
-          this.input.keyboard?.resetKeys();
+          this.resetAllSceneKeys();
         } else {
           this.input.keyboard?.enableGlobalCapture();
+          this.resetAllSceneKeys();
         }
       },
     });
@@ -2865,7 +2983,14 @@ export class UIScene extends Phaser.Scene {
     const textureKey = showAdatPreview ? 'rizal-adat-preview' : selected.textureKey;
 
     if (this.textures.exists(textureKey)) {
+      const tex = this.textures.get(textureKey);
+      tex.setFilter(
+        selected.category === 'pahlawan'
+          ? Phaser.Textures.FilterMode.LINEAR
+          : Phaser.Textures.FilterMode.NEAREST
+      );
       this.encycPortrait.setTexture(textureKey);
+      this.encycPortrait.setDisplaySize(72, 72);
     }
     this.encycPortrait.setTint(isUnlocked ? 0xffffff : 0x444444);
 
@@ -2915,10 +3040,21 @@ export class UIScene extends Phaser.Scene {
       this.sipakMainText.setText(`WAKTU: ${t}s  |  SKOR: ${sc}`);
     }
 
-    const aiLabel = payload.aiState ?? '-';
-    const dbg = payload.debugOn ? 'ON' : 'OFF';
+    const aiStateMap: Record<string, string> = {
+      COUNTING: 'Menghitung',
+      PATROL: 'Mencari',
+      INVESTIGATE: 'Memeriksa',
+      CHASE: 'Mengejar',
+      SEARCH_LAST_KNOWN: 'Menyisir',
+      MOVE_TO_HIDE: 'Bersembunyi',
+      HIDING: 'Sembunyi',
+      FLEE: 'Menghindar',
+    };
+    const rawState = payload.aiState ?? '-';
+    const friendlyState = payload.debugOn ? rawState : (aiStateMap[rawState] ?? rawState);
+    const dbg = payload.debugOn ? ' | [F2] Debug:ON' : '';
     const hint = payload.hint ? ` | ${payload.hint}` : '';
-    this.sipakSubText.setText(`AI: ${aiLabel} | [F2] Sensor:${dbg}${hint}`);
+    this.sipakSubText.setText(`Status: ${friendlyState}${dbg}${hint}`);
   }
 
   private showToast(msg: string, color = '#fff2cc'): void {
@@ -3007,18 +3143,97 @@ export class UIScene extends Phaser.Scene {
       this.dayTimeText.y + 4
     );
 
-    // Checklist button & rows
-    const doneSet = new Set(gameState.completedActivities);
-    this.checklistBtnLabel.setText(`Tugas ${doneSet.size}/${CHECKLIST_ITEMS.length}`);
-    CHECKLIST_ITEMS.forEach((item, idx) => {
-      const done = doneSet.has(item.id);
-      const row = this.checklistRows[idx];
-      if (!row) return;
-      row.setText(`${done ? '[✓]' : '[ ]'} ${item.label} (${item.place})`);
-      row.setColor(done ? '#81c784' : '#e8d5b5');
+    // 4-Tab Jurnal button & content
+    const mqDone = questState.completedMainQuestIds.length;
+    this.checklistBtnLabel.setText(`Jurnal ${mqDone}/${MAIN_QUESTS.length}`);
+    this.journalTabBtns.forEach((btn) => {
+      const active = btn.id === this.journalTab;
+      btn.rect.setFillStyle(active ? 0x7c1919 : 0x352016, 1);
+      btn.rect.setStrokeStyle(1, active ? 0xffd84d : 0x87623d);
+      btn.label.setColor(active ? '#ffe599' : '#cbb28c');
     });
+
+    const lines: Array<{ text: string; color: string }> = [];
+    if (this.journalTab === 'main') {
+      const next = questState.getNextMainQuest();
+      this.journalHeaderText.setText(`MAIN QUEST (${mqDone}/${MAIN_QUESTS.length})`);
+      if (!next) {
+        lines.push({ text: 'Semua misi utama selesai!', color: '#86efac' });
+      } else {
+        const unlockDay = questState.getUnlockDayForQuest(next);
+        const canDo = questState.canWorkOnMainQuest(next, gameState.day);
+        lines.push({ text: `${next.chapterTitle}`, color: '#ffd875' });
+        lines.push({ text: `${next.order}. ${next.title}`, color: canDo ? '#ffffff' : '#cbb28c' });
+        lines.push({ text: next.objective.slice(0, 68), color: '#e8d5b5' });
+        lines.push({
+          text: canDo
+            ? 'Status: Aktif hari ini'
+            : questState.lastMainQuestCompletedDay === gameState.day
+              ? `Status: Lanjut Hari ${unlockDay} (maks 1/hari)`
+              : `Status: Terbuka Hari ${unlockDay}`,
+          color: canDo ? '#86efac' : '#f59e0b',
+        });
+      }
+      lines.push({
+        text: `Alek Nagari: ${questState.alekProgress}% (Hari 30) • Rep: ${questState.reputation}`,
+        color: '#93c5fd',
+      });
+    } else if (this.journalTab === 'side') {
+      const avail = questState.getAvailableSideQuests(
+        gameState.day,
+        (npcId) => socialState.getState(npcId).friendship
+      );
+      this.journalHeaderText.setText(`SIDE QUEST (${avail.length} tersedia)`);
+      if (avail.length === 0) {
+        lines.push({ text: 'Naikkan kedekatan warga untuk membuka tugas baru.', color: '#cbb28c' });
+      } else {
+        avail.slice(0, 5).forEach((sq) => {
+          lines.push({ text: `• ${sq.title} (${sq.benefitLabel})`, color: '#e8d5b5' });
+        });
+      }
+    } else if (this.journalTab === 'agenda') {
+      this.journalHeaderText.setText(`AGENDA HARI ${gameState.day}`);
+      lines.push({
+        text: `Carito Subuh: ${questState.isCaritoDoneForDay(gameState.day) ? 'Selesai' : 'Rutinitas Pagi'}`,
+        color: '#ffd875',
+      });
+      lines.push({
+        text: FREE_DAYS.has(gameState.day)
+          ? 'Hari Bebas: Eksplorasi & relasi warga.'
+          : 'Hari Misi: Cek tab Main Quest.',
+        color: '#86efac',
+      });
+      const appts = questState.appointments.filter((a) => !a.done).slice(0, 3);
+      if (appts.length === 0) {
+        lines.push({ text: 'Janji temu: Belum ada jadwal.', color: '#b89f82' });
+      } else {
+        appts.forEach((a) => lines.push({ text: `• Hr ${a.day} ${a.timeOfDay}: ${a.label}`, color: '#e8d5b5' }));
+      }
+      lines.push({ text: `Aktivitas terakhir: ${(questState.lastActivityEvent ?? '-').slice(0, 46)}`, color: '#cbd5e1' });
+    } else {
+      this.journalHeaderText.setText(`BUKU ADAT (${gameState.unlockedCultureIds.length}/${CULTURE_ENTRIES.length})`);
+      const unlocked = new Set(gameState.unlockedCultureIds);
+      CULTURE_ENTRIES.slice(0, 5).forEach((e) => {
+        lines.push({ text: `${unlocked.has(e.id) ? '[✓]' : '[ ]'} ${e.title}`, color: unlocked.has(e.id) ? '#86efac' : '#b89f82' });
+      });
+    }
+
+    for (let i = 0; i < this.checklistRows.length; i++) {
+      const row = this.checklistRows[i];
+      const entry = lines[i];
+      if (!row) continue;
+      if (entry) {
+        row.setText(entry.text);
+        row.setColor(entry.color);
+        row.setVisible(true);
+      } else {
+        row.setVisible(false);
+      }
+    }
+
+    const doneSet = new Set(gameState.completedActivities);
     this.checklistCultureText.setText(
-      `Buku Budaya: ${gameState.unlockedCultureIds.length}/${CULTURE_ENTRIES.length} (Rumah Gadang)`
+      `Minigame: ${doneSet.size}/${CHECKLIST_ITEMS.length} • Buku: ${gameState.unlockedCultureIds.length}/${CULTURE_ENTRIES.length} • Side: ${SIDE_QUESTS.filter((s) => questState.getSideQuestStatus(s.id) === 'COMPLETED').length}/${SIDE_QUESTS.length}`
     );
 
     // Hotbar

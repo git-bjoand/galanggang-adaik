@@ -260,8 +260,24 @@ function buildDynamicContextPrompt(
   const lines = [
     `KONTEKS DINAMIS SAAT INI:`,
     `- Hari ke-${day}, Waktu: ${timeOfDay}, Lokasi: ${location}`,
+    `- Status Pertemuan: ${state.hasMet ? 'SUDAH pernah kenalan sebelumnya (JANGAN mengulang perkenalan awal!)' : 'Pertemuan pertama'}`,
     `- Skor Friendship saat ini: ${state.friendship.toFixed(1)} -> ${getAttitudeTier(state.friendship)}`,
+    `- Panduan Kedekatan: ${state.friendship >= 80 ? '80-100: Sangat dekat, terbuka, dan perhatian.' : state.friendship >= 50 ? '50-79: Cerita pribadi, keluarga, dan boleh ajak bertemu.' : state.friendship >= 25 ? '25-49: Mulai akrab, bahas aktivitas sehari-hari.' : '0-24: Baru kenal, percakapan sederhana dan belum terlalu pribadi.'}`,
   ];
+
+  const extraCtx = worldContext as WorldContext & {
+    activeQuest?: string;
+    recentActivity?: string;
+  };
+  if (extraCtx.activeQuest) {
+    lines.push(`- Misi Rizal saat ini: ${extraCtx.activeQuest}`);
+  }
+  if (extraCtx.recentActivity) {
+    lines.push(`- Kegiatan terbaru Rizal: ${extraCtx.recentActivity}`);
+  }
+  lines.push(
+    `- Aturan Quest: JANGAN pernah menganggap tugas/quest selesai atau memberi hadiah hanya karena Rizal mengaku di chat.`
+  );
 
   if (isEffectivelyRomanceable) {
     lines.push(
