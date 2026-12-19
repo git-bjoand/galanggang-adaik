@@ -8,6 +8,9 @@ import { audioEngine } from '../audio/AudioEngine';
 import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
 import { getNpcLocation } from '../data/npcSchedules';
 import type { NpcId } from '../data/npcProfiles';
+import { questState } from '../state/QuestState';
+import { socialState } from '../state/SocialState';
+import { applyMainQuestRewards, applySideQuestRewards } from '../state/rewardHelpers';
 
 interface MuseumHotspot {
   id: string;
@@ -538,6 +541,25 @@ export class RumahGadangScene extends Phaser.Scene {
             `Catatan Budaya Terbuka: ${entry?.title ?? h.label}!`,
             '#ffe082'
           );
+          const mq = questState.evaluateMainQuestTriggers({
+            day: gameState.day,
+            cultureCount: gameState.unlockedCultureIds.length,
+          });
+          if (mq) {
+            const mqRel = applyMainQuestRewards(mq);
+            const suffix = mqRel.length > 0 ? ` (${mqRel.join(', ')})` : '';
+            this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!${suffix}`, '#86efac');
+          }
+          const doneSides = questState.evaluateSideQuestTriggers({
+            day: gameState.day,
+            getFriendship: (id) => socialState.getState(id).friendship,
+            cultureUnlocked: true,
+          });
+          for (const sq of doneSides) {
+            const extras = applySideQuestRewards(sq);
+            const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+            this.game.events.emit('ui:toast', `Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
+          }
         }
         this.game.events.emit('ui:open-encyclopedia', h.cultureId);
         return;

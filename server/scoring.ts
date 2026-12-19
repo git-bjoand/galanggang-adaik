@@ -148,8 +148,8 @@ export function normalizeRomanceImpact(raw: unknown): RomanceImpact {
 }
 
 export function getAttitudeTier(friendship: number): string {
-  if (friendship <= -26) return 'Sinis / Benci (-50 s/d -26): Jawaban ketus, pendek, menyindir kesalahan player.';
-  if (friendship <= -1) return 'Dingin / Kesal (-25 s/d -1): Jutek, formal dingin, malas memperpanjang obrolan.';
+  if (friendship <= -26) return 'Sinis / Benci (-50 s/d -26): Jawaban sangat singkat (1 kalimat), ketus, menyindir kesalahan player.';
+  if (friendship < 0) return 'Dingin / Kesal (-25 s/d <0): Jutek, singkat, dingin/sinis, malas memperpanjang obrolan.';
   if (friendship <= 10) return 'Asing (0 s/d 10): Sopan seperlunya, agak canggung.';
   if (friendship <= 40) return 'Kenalan (11 s/d 40): Ramah, santai, mulai cerita soal nagari.';
   if (friendship <= 75) return 'Teman Dekat (41 s/d 75): Akrab, sering bercanda, peduli keseharian Rizal.';
@@ -198,6 +198,11 @@ export function applyChatScoring(
   let rawSocialDelta = SOCIAL_IMPACT_DELTAS[socialImpact];
   if (profile.isElder && (socialImpact === 'SUMBANG' || socialImpact === 'RUDE')) {
     rawSocialDelta = -5.0;
+  }
+
+  // While relationship is negative, flat/generic chatter should not silently heal resentment.
+  if (state.friendship < 0 && socialImpact === 'FLAT') {
+    rawSocialDelta = 0.0;
   }
 
   // If CREEPY when friendship < 25, also penalize friendship if socialImpact wasn't already negative

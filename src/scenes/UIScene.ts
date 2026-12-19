@@ -8,7 +8,7 @@ import {
 } from '../state/GameState';
 import { CULTURE_ENTRIES, CultureEntry, getCultureEntry } from '../data/cultureData';
 import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
-import { isStoryClockLocked } from '../data/timeRules';
+import { getEffectiveClockCap, isStoryClockLocked } from '../data/timeRules';
 import type { DialogLine, DialogSide } from '../data/dialogues';
 import { audioEngine } from '../audio/AudioEngine';
 import { questState } from '../state/QuestState';
@@ -32,9 +32,14 @@ import {
 import {
   FRIENDSHIP_MAX,
   FRIENDSHIP_MIN,
+  getFriendshipBehaviorTier,
   socialState,
   type NpcSocialState,
 } from '../state/SocialState';
+import {
+  applyMainQuestRewards,
+  applySideQuestRewards,
+} from '../state/rewardHelpers';
 import type { CaritoSubuhEntry } from '../data/caritoSubuh';
 
 export interface CaritoSubuhPayload {
@@ -118,8 +123,6 @@ const TIME_COLORS: Record<TimeOfDay, number> = {
   SORE: 0xffa726,
   MALAM: 0x90caf9,
 };
-
-const PORTRAIT_FRONT_FACING = new Set<CharacterId>(['diki', 'mak_darman', 'uda_hendra']);
 
 const BOUNCE_EXPRESSIONS = new Set([
   'happy',
@@ -291,6 +294,9 @@ export class UIScene extends Phaser.Scene {
 
     this.registerInputHandlers();
     this.registerEventBus();
+    if (this.registry.get('prologueActive')) {
+      this.handleSetHudVisible(false);
+    }
 
     this.unsubscribeState = gameState.onChange(() => {
       this.refreshUI();
@@ -431,6 +437,11 @@ export class UIScene extends Phaser.Scene {
       })
       .setOrigin(1, 0);
 
+    const skipTimeBtn = this.makeButton(486, 13, 22, 18, '>>', 0x3b2217, () => {
+      this.skipTimeOneHour();
+    });
+    skipTimeBtn.label.setColor('#ffd875');
+
     // Compact buttons below top-right card
     const checklistBtn = this.makeButton(480, 41, 70, 14, 'Tugas 0/6', 0x3b2217, () => {
       this.toggleChecklist();
@@ -454,6 +465,7 @@ export class UIScene extends Phaser.Scene {
       this.locationText,
       this.timeDot,
       this.dayTimeText,
+      skipTimeBtn.container,
       checklistBtn.container,
       paddyBtn.container,
       muteBtn.container,
@@ -1274,6 +1286,38 @@ export class UIScene extends Phaser.Scene {
     bus.off('ui:set-hud-visible', this.handleSetHudVisible);
   }
 
+  private skipTimeOneHour(): void {
+    if (
+      !this.hudVisible ||
+      Boolean(this.registry.get('uiModalOpen')) ||
+      Boolean(this.registry.get('prologueActive'))
+    ) {
+      return;
+    }
+    if (isStoryClockLocked(gameState)) {
+      this.showToast('Waktu sedang dijeda untuk momen cerita.', '#ffcc80');
+      return;
+    }
+    const safeCap = Math.min(getEffectiveClockCap(gameState), 23 * 60 + 30);
+    if (gameState.minuteOfDay >= safeCap) {
+      const capMsg =
+        safeCap >= 23 * 60 + 30
+          ? 'Sudah pukul 23:30 — segera tidur di Surau!'
+          : 'Batas waktu momen cerita saat ini sudah tercapai.';
+      this.showToast(capMsg, '#ffcc80');
+      return;
+    }
+    const step = Math.min(60, safeCap - gameState.minuteOfDay);
+    const prevPhase = gameState.timeOfDay;
+    gameState.advanceMinutes(step, safeCap);
+    audioEngine.sfxInteract();
+    const note =
+      gameState.timeOfDay !== prevPhase
+        ? `Waktu masuk ${gameState.timeOfDay} (${gameState.getFormattedClock()})`
+        : `Waktu dimajukan: ${gameState.getFormattedClock()} ${gameState.timeOfDay}`;
+    this.showToast(note, '#ffe082');
+  }
+
   private triggerDebugPaddy(): void {
     const st = gameState.paddyState;
     if (st === 'IDLE' || st === 'PLOWED' || st === 'PLANTED') {
@@ -1365,7 +1409,7 @@ export class UIScene extends Phaser.Scene {
       this.tweens.killTweensOf(img);
       img.setPosition(baseX, baseY);
       img.setAngle(0);
-      img.setFlipX(isRightSlot && !PORTRAIT_FRONT_FACING.has(charId));
+      img.setFlipX(false);
       img.setTint(isActive ? 0xffffff : 0x999999);
       img.setAlpha(isActive ? 1 : 0.88);
       img.setVisible(true);
@@ -1612,15 +1656,15 @@ export class UIScene extends Phaser.Scene {
         this.dialogAiStatusText.setColor('#86efac');
       }
     } else {
-      const fTier = state.friendship >= 80
-        ? 'Sangat Dekat'
-        : state.friendship >= 50
-          ? 'Dekat'
-          : state.friendship >= 25
-            ? 'Mulai Akrab'
-            : 'Baru Kenal';
-      this.dialogAiStatusText.setText(fTier);
-      this.dialogAiStatusText.setColor('#c9a86a');
+      const behaviorTier = getFriendshipBehaviorTier(state.friendship);
+      this.dialogAiStatusText.setText(behaviorTier.label);
+      this.dialogAiStatusText.setColor(
+        state.friendship <= -26
+          ? '#fca5a5'
+          : state.friendship < 0
+            ? '#fdba74'
+            : '#c9a86a'
+      );
     }
   }
 
@@ -1962,15 +2006,34 @@ export class UIScene extends Phaser.Scene {
             : validNpcId === 'diki' || validNpcId === 'intan' || validNpcId === 'bagas'
               ? 'Bang Rizal'
               : 'Zal';
-        const returnText = lastMem
-          ? `Eh ${callName}, ketemu lagi di ${tod.toLowerCase()} hari! Masih ingat obrolan kita soal "${lastMem.slice(0, 58)}"? Ada yang mau diceritakan?`
-          : profile.greetingLocal || `Halo lagi, ${callName}! Ada yang ingin dibahas hari ini?`;
+        const isHostile = priorState.friendship <= -26;
+        const isCold = priorState.friendship < 0;
+        const returnText = isHostile
+          ? profile.isElder
+            ? `Cukup, ${callName}. Kalau tidak ada urusan penting, silakan pergi.`
+            : `Oh, masih berani nyapa juga, ${callName}? Singkat aja.`
+          : isCold
+            ? profile.isElder
+              ? `Ya, ada perlu apa, ${callName}? Singkat saja.`
+              : `Ya, ${callName}? Jangan berlama-lama kalau nggak penting.`
+            : lastMem
+              ? `Eh ${callName}, ketemu lagi di ${tod.toLowerCase()} hari! Masih ingat obrolan kita soal "${lastMem.slice(0, 58)}"? Ada yang mau diceritakan?`
+              : profile.greetingLocal || `Halo lagi, ${callName}! Ada yang ingin dibahas hari ini?`;
+        const returnExpr = isHostile
+          ? validNpcId === 'datuak_rajo_mudo'
+            ? 'stern'
+            : 'annoyed'
+          : isCold
+            ? 'annoyed'
+            : priorState.friendship >= 50
+              ? 'happy'
+              : 'neutral';
         this.dialogLines = [
           {
             speaker: profile.name,
             text: returnText,
             side: 'right',
-            expression: priorState.friendship >= 50 ? 'happy' : 'neutral',
+            expression: returnExpr,
           },
         ];
       }
@@ -1981,8 +2044,19 @@ export class UIScene extends Phaser.Scene {
         cultureCount: gameState.unlockedCultureIds.length,
       });
       if (completedMq) {
-        if (completedMq.rewardMoney) gameState.addMoney(completedMq.rewardMoney);
-        this.showToast(`Misi Utama Selesai: ${completedMq.title}!`, '#86efac');
+        const mqRel = applyMainQuestRewards(completedMq);
+        const suffix = mqRel.length > 0 ? ` (${mqRel.join(', ')})` : '';
+        this.showToast(`Misi Utama Selesai: ${completedMq.title}!${suffix}`, '#86efac');
+      }
+      const doneSideQuests = questState.evaluateSideQuestTriggers({
+        day: gameState.day,
+        getFriendship: (id) => socialState.getState(id).friendship,
+        talkedNpcId: validNpcId,
+      });
+      for (const sq of doneSideQuests) {
+        const extras = applySideQuestRewards(sq);
+        const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+        this.showToast(`Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
       }
       this.registry.set('activeDialogNpcId', validNpcId);
       audioEngine.setFootsteps(false);

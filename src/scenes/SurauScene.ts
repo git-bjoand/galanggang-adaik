@@ -467,8 +467,12 @@ export class SurauScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Floating NPC name tags when nearby
+    // Floating NPC name tags when nearby (never show label for hidden scheduled NPCs)
     for (const npc of this.npcs) {
+      if (!npc.sprite.visible) {
+        npc.label.setVisible(false);
+        continue;
+      }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
       npc.label.setVisible(dist <= 56);
     }
@@ -804,26 +808,26 @@ export class SurauScene extends Phaser.Scene {
     this.spawnCutsceneActor('datuak_rajo_mudo', nx(0.50), ny(0.35), 'down', false);
     this.spawnCutsceneActor('mak_sati', nx(0.38), ny(0.36), 'down', false);
 
-    // All pemuda & pemudi seated in a neat semicircle facing Datuak
+    // All pemuda & pemudi seated in two neat symmetrical arcs facing UP toward Datuak
     const seatedYouth: Array<{
       id: CharacterId;
       x: number;
       y: number;
       facing: 'down' | 'up' | 'left' | 'right';
     }> = [
-      // Pemuda (front arc + left flank)
-      { id: 'uda_hendra', x: nx(0.22), y: ny(0.48), facing: 'right' },
-      { id: 'farel', x: nx(0.31), y: ny(0.51), facing: 'up' },
-      { id: 'bagas', x: nx(0.405), y: ny(0.54), facing: 'up' },
-      { id: 'rizal', x: nx(0.50), y: ny(0.55), facing: 'up' },
-      { id: 'rehan', x: nx(0.595), y: ny(0.54), facing: 'up' },
-      { id: 'diki', x: nx(0.69), y: ny(0.51), facing: 'up' },
-      // Pemudi (second semicircle arc + right flank)
-      { id: 'intan', x: nx(0.34), y: ny(0.64), facing: 'up' },
-      { id: 'nisa', x: nx(0.445), y: ny(0.66), facing: 'up' },
-      { id: 'aulia', x: nx(0.555), y: ny(0.66), facing: 'up' },
-      { id: 'uni_rahmi', x: nx(0.66), y: ny(0.64), facing: 'up' },
-      { id: 'uni_fitri', x: nx(0.78), y: ny(0.55), facing: 'left' },
+      // Pemuda (front symmetrical arc of 6, all facing up)
+      { id: 'uda_hendra', x: nx(0.225), y: ny(0.50), facing: 'up' },
+      { id: 'farel', x: nx(0.335), y: ny(0.53), facing: 'up' },
+      { id: 'bagas', x: nx(0.445), y: ny(0.55), facing: 'up' },
+      { id: 'rizal', x: nx(0.555), y: ny(0.55), facing: 'up' },
+      { id: 'rehan', x: nx(0.665), y: ny(0.53), facing: 'up' },
+      { id: 'diki', x: nx(0.775), y: ny(0.50), facing: 'up' },
+      // Pemudi (second symmetrical arc of 5, all facing up)
+      { id: 'intan', x: nx(0.28), y: ny(0.62), facing: 'up' },
+      { id: 'nisa', x: nx(0.39), y: ny(0.65), facing: 'up' },
+      { id: 'aulia', x: nx(0.50), y: ny(0.66), facing: 'up' },
+      { id: 'uni_rahmi', x: nx(0.61), y: ny(0.65), facing: 'up' },
+      { id: 'uni_fitri', x: nx(0.72), y: ny(0.62), facing: 'up' },
     ];
 
     for (const youth of seatedYouth) {

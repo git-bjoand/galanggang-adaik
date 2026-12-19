@@ -63,6 +63,22 @@ export interface FriendshipBehaviorTier {
 }
 
 export function getFriendshipBehaviorTier(friendship: number): FriendshipBehaviorTier {
+  if (friendship <= -26) {
+    return {
+      min: FRIENDSHIP_MIN,
+      max: -26,
+      label: 'Sinis / Benci',
+      guidance: 'Jawaban sangat singkat, ketus, menyindir, dan enggan berbasa-basi.',
+    };
+  }
+  if (friendship < 0) {
+    return {
+      min: -25,
+      max: -0.1,
+      label: 'Dingin / Kesal',
+      guidance: 'Jutek, singkat, formal dingin, malas memperpanjang obrolan.',
+    };
+  }
   if (friendship >= 80) {
     return {
       min: 80,
@@ -298,6 +314,39 @@ class SocialStateManager {
     };
   }
 
+  public applyActivityBonus(
+    npcId: string,
+    delta: number,
+    memoryText?: string,
+    bypassDailyCap = true
+  ): NpcSocialState {
+    const entry = this.ensureEntry(npcId);
+    if (!Number.isFinite(delta) || delta === 0) return cloneState(entry);
+
+    entry.hasMet = true;
+    const appliedDelta = bypassDailyCap ? delta : Math.max(0, Math.min(delta, 6 - entry.dailyGain));
+    entry.friendship = roundOneDecimal(
+      clamp(entry.friendship + appliedDelta, FRIENDSHIP_MIN, FRIENDSHIP_MAX)
+    );
+    if (!bypassDailyCap && appliedDelta > 0) {
+      entry.dailyGain = roundOneDecimal(entry.dailyGain + appliedDelta);
+    }
+
+    if (typeof memoryText === 'string') {
+      const mem = memoryText.trim();
+      if (mem.length > 0 && !entry.memories.includes(mem)) {
+        entry.memories.push(mem);
+        if (entry.memories.length > MAX_MEMORIES_PER_NPC) {
+          entry.memories = entry.memories.slice(-MAX_MEMORIES_PER_NPC);
+        }
+      }
+    }
+
+    this.saveToStorage();
+    this.emit(npcId, entry);
+    return cloneState(entry);
+  }
+
   public addWitnessedEvent(npcId: string, eventText: string): NpcSocialState {
     const cleaned = eventText.trim();
     const entry = this.ensureEntry(npcId);
@@ -399,7 +448,7 @@ class SocialStateManager {
     if (friendship <= -26) {
       return { id: 'hostile', label: 'Sinis / Benci', color: '#ef4444' };
     }
-    if (friendship <= -1) {
+    if (friendship < 0) {
       return { id: 'cold', label: 'Dingin / Kesal', color: '#f97316' };
     }
     if (friendship <= 10) {

@@ -21,10 +21,16 @@ import {
   isStoryClockLocked,
 } from '../src/data/timeRules';
 import { getDayAtmosphere } from '../src/data/dayAtmosphere';
-import { getFriendshipBehaviorTier } from '../src/state/SocialState';
+import { getFriendshipBehaviorTier, socialState } from '../src/state/SocialState';
 import { ALL_NPC_IDS, getNpcLocation, getNpcsAtLocation } from '../src/data/npcSchedules';
 import { MAIN_QUESTS } from '../src/data/mainQuests';
 import { SIDE_QUESTS } from '../src/data/sideQuests';
+import {
+  createShuffledKoaDeck,
+  findWinningDiscardIndex,
+  isWinningHand5,
+  shouldTakeDiscard,
+} from '../src/data/koaLogic';
 import { QuestStateManager } from '../src/state/QuestState';
 import {
   GRID_SIZE,
@@ -623,6 +629,34 @@ runTest('outdoor-collision.json: 64x64 grid, walkable landmarks/waypoints/hiding
     }
   }
 
+  // Regression check: Gapura bamboo groves & upper roof sides are walkable behind like trees,
+  // red pillar shafts (tx=52, 57 on ty=32..34) and stone/fence bases (ty=35) remain solid.
+  for (let ty = 29; ty <= 34; ty++) {
+    for (const tx of [47, 48, 49, 50, 51, 58, 59, 60, 61, 62]) {
+      assert.equal(
+        collisionGrid[ty][tx],
+        0,
+        `Gapura bamboo/tip tile (${tx},${ty}) MUST be walkable (collision === 0)`,
+      );
+    }
+  }
+  for (const ty of [32, 33, 34]) {
+    for (const tx of [52, 57]) {
+      assert.equal(
+        collisionGrid[ty][tx],
+        1,
+        `Gapura red pillar tile (${tx},${ty}) MUST remain solid (collision === 1)`,
+      );
+    }
+  }
+  for (const tx of [47, 51, 52, 57, 58, 61]) {
+    assert.equal(
+      collisionGrid[35][tx],
+      1,
+      `Gapura fence/pillar base tile (${tx},35) MUST remain solid (collision === 1)`,
+    );
+  }
+
   // Smoke-run SipakTekongAI directly on the real outdoor map
   const realSeeker = new SipakTekongAI(
     'SEEKER',
@@ -866,7 +900,7 @@ function decodePngRgba(filePath: string): { width: number; height: number; rgba:
   return { width, height, rgba };
 }
 
-runTest('assets/occluders: all 7 occluder PNGs exist, are RGBA, and have transparent margins', () => {
+runTest('assets/occluders: all occluder PNGs exist, are RGBA, and have transparent margins', () => {
   const specs: Array<{ name: string; width: number; height: number }> = [
     { name: 'occluder-rg-roof.png', width: 288, height: 130 },
     { name: 'occluder-surau-roof.png', width: 168, height: 118 },
@@ -875,6 +909,8 @@ runTest('assets/occluders: all 7 occluder PNGs exist, are RGBA, and have transpa
     { name: 'occluder-gapura.png', width: 132, height: 88 },
     { name: 'occluder-rangkiang.png', width: 92, height: 98 },
     { name: 'occluder-lapau.png', width: 162, height: 70 },
+    { name: 'occluder-bamboo-left.png', width: 50, height: 104 },
+    { name: 'occluder-bamboo-right.png', width: 57, height: 106 },
   ];
 
   for (const spec of specs) {
@@ -1026,10 +1062,25 @@ runTest('Fase 1 UI hygiene: no player-facing AI labels or Nadya Tanya Suku spoil
   }
   const outdoorSrc = fs.readFileSync(path.join(ROOT, 'src', 'scenes', 'OutdoorScene.ts'), 'utf-8');
   assert.equal(outdoorSrc.includes('Main Sipak Tekong (AI)'), false);
+  assert.equal(getFriendshipBehaviorTier(-30).label, 'Sinis / Benci');
+  assert.equal(getFriendshipBehaviorTier(-0.6).label, 'Dingin / Kesal');
   assert.equal(getFriendshipBehaviorTier(10).label, 'Baru Kenal');
   assert.equal(getFriendshipBehaviorTier(35).label, 'Mulai Akrab');
   assert.equal(getFriendshipBehaviorTier(60).label, 'Dekat');
   assert.equal(getFriendshipBehaviorTier(90).label, 'Sangat Dekat');
+  assert.equal(socialState.getAttitudeTier(-0.6).id, 'cold');
+  assert.equal(socialState.getAttitudeTier(-30).id, 'hostile');
+  socialState.resetAll();
+  socialState.applyServerUpdate('uni_rahmi', { friendship: -0.6, dailyGain: 6 });
+  const afterActivity = socialState.applyActivityBonus(
+    'uni_rahmi',
+    5.0,
+    'Selesai latihan Tari Gelombang.',
+    true,
+  );
+  assert.equal(afterActivity.friendship, 4.4, 'Activity bonus must bypass daily chat cap');
+  assert.equal(afterActivity.memories.includes('Selesai latihan Tari Gelombang.'), true);
+  socialState.resetAll();
 });
 
 runTest('Fase 2 NPC schedules: all 17 NPCs uniquely assigned per phase, Tek Yanti outdoors', () => {
@@ -1095,6 +1146,53 @@ runTest('assets/heroes: all 6 Minangkabau hero portrait photos exist', () => {
     assert.ok(fs.existsSync(abs), `Missing hero photo: ${abs}`);
     const stat = fs.statSync(abs);
     assert.ok(stat.size > 4_000, `Hero photo unexpectedly small: ${heroId}.jpg (${stat.size} bytes)`);
+  }
+});
+
+runTest('assets/prolog: optimized spritesheets and portraits exist with valid dimensions', () => {
+  const specs: Array<{ rel: string; width: number; height: number }> = [
+    { rel: 'public/assets/prolog/dodi-sheet.png', width: 192, height: 192 },
+    { rel: 'public/assets/prolog/siti-sheet.png', width: 192, height: 192 },
+    { rel: 'public/assets/prolog/mobil-sedan-sheet.png', width: 384, height: 384 },
+    { rel: 'public/assets/prolog/dodi-portrait.png', width: 239, height: 512 },
+    { rel: 'public/assets/prolog/dodi-portrait-stern.png', width: 241, height: 512 },
+    { rel: 'public/assets/prolog/siti-portrait.png', width: 248, height: 512 },
+  ];
+  for (const s of specs) {
+    const abs = path.join(ROOT, s.rel);
+    assert.ok(fs.existsSync(abs), `Missing prolog asset: ${s.rel}`);
+    const dims = readPngDimensions(abs);
+    assert.equal(dims.width, s.width, `${s.rel} width mismatch`);
+    assert.equal(dims.height, s.height, `${s.rel} height mismatch`);
+  }
+});
+
+runTest('KoaLogic & assets/koa: 36-card deck, win detection, discard AI & 9 PNG textures', () => {
+  const deck = createShuffledKoaDeck(() => 0.42);
+  assert.equal(deck.length, 36);
+  const win5 = [
+    { uid: 1, id: 'koa_0' as const },
+    { uid: 2, id: 'koa_0' as const },
+    { uid: 3, id: 'koa_0' as const },
+    { uid: 4, id: 'koa_3' as const },
+    { uid: 5, id: 'koa_3' as const },
+  ];
+  assert.equal(isWinningHand5(win5), true);
+  assert.equal(
+    findWinningDiscardIndex([...win5, { uid: 6, id: 'koa_8' as const }]),
+    5,
+    'Spare singleton should be picked to win Koa',
+  );
+  assert.equal(
+    shouldTakeDiscard(win5.slice(0, 4), { uid: 9, id: 'koa_3' as const }),
+    true,
+  );
+  for (let i = 0; i < 9; i++) {
+    const abs = path.join(ROOT, 'public', 'assets', 'koa', `koa_${i}.png`);
+    assert.ok(fs.existsSync(abs), `Missing koa card texture: koa_${i}.png`);
+    const dims = readPngDimensions(abs);
+    assert.equal(dims.width, 80);
+    assert.equal(dims.height, 152);
   }
 });
 

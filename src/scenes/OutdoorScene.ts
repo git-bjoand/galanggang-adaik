@@ -42,6 +42,12 @@ import {
 } from '../ai/NpcWanderAI';
 import type { NpcId } from '../data/npcProfiles';
 import { socialState, type NpcSocialState } from '../state/SocialState';
+import {
+  applyMainQuestRewards,
+  applySideQuestRewards,
+  awardActivitySocialBonus,
+} from '../state/rewardHelpers';
+import { PrologueController, shouldRunPrologue } from './PrologueController';
 
 interface OutdoorInitData {
   spawnX?: number;
@@ -178,6 +184,8 @@ const ROOF_PATCHES: RoofPatchSpec[] = [
   { key: 'occluder-rangkiang', x: 920, y: 244, depth: 368 },
   { key: 'occluder-lapau', x: 734, y: 636, depth: 730 },
   { key: 'occluder-tree-plaza', x: 756.5, y: 334, depth: 432 },
+  { key: 'occluder-bamboo-left', x: 750, y: 452, depth: 560 },
+  { key: 'occluder-bamboo-right', x: 963, y: 455, depth: 562 },
 ];
 
 const RIVER_WAYPOINTS: Point[] = [
@@ -287,6 +295,7 @@ export class OutdoorScene extends Phaser.Scene {
 
   // Sipak Tekong Phase 2
   private sipak: SipakMatchState | null = null;
+  private prologue: PrologueController | null = null;
   private sipakDebugOn = false;
   private debugGraphics!: Phaser.GameObjects.Graphics;
 
@@ -380,7 +389,50 @@ export class OutdoorScene extends Phaser.Scene {
 
     this.refreshSawahTexture();
     this.refreshTimeTint();
-    this.cameras.main.fadeIn(300, 12, 10, 8);
+
+    if (shouldRunPrologue()) {
+      let savedUdaPos: { x: number; y: number } | null = null;
+      this.prologue = new PrologueController(
+        this,
+        this.player,
+        (hidden) => {
+          for (const npc of this.npcVisuals) {
+            if (npc.npcId === 'datuak_rajo_mudo' || npc.npcId === 'anduang_ros') {
+              npc.sprite.setVisible(!hidden);
+              if (hidden) npc.label.setVisible(false);
+            }
+            if (npc.npcId === 'uda_hendra') {
+              if (hidden) {
+                savedUdaPos = { x: npc.x, y: npc.y };
+                npc.x = 720;
+                npc.y = 168;
+                npc.sprite.setPosition(720, 168).setDepth(168);
+                npc.ai.setPosition(720, 168);
+                npc.label.setVisible(false);
+                if (this.anims.exists('uda_hendra-idle-right')) {
+                  npc.sprite.play('uda_hendra-idle-right', true);
+                }
+              } else if (savedUdaPos) {
+                npc.x = savedUdaPos.x;
+                npc.y = savedUdaPos.y;
+                npc.sprite.setPosition(savedUdaPos.x, savedUdaPos.y).setDepth(savedUdaPos.y);
+                npc.ai.setPosition(savedUdaPos.x, savedUdaPos.y);
+                savedUdaPos = null;
+              }
+            }
+          }
+        },
+        () => {
+          this.prologue = null;
+          this.facing = 'up';
+          this.player.anims.play('rizal-idle-up', true);
+          this.input.keyboard?.resetKeys();
+        }
+      );
+      this.prologue.start();
+    } else {
+      this.cameras.main.fadeIn(300, 12, 10, 8);
+    }
 
     this.events.on(Phaser.Scenes.Events.RESUME, () => {
       this.input.keyboard?.resetKeys();
@@ -401,6 +453,8 @@ export class OutdoorScene extends Phaser.Scene {
       this.clearActiveGreetingWithoutPenalty();
       this.clearAllReactionBubbles();
       this.cleanupSipakMatch(false);
+      this.prologue?.destroy();
+      this.prologue = null;
       this.cleanupEventBus();
       if (this.unsubscribeState) {
         this.unsubscribeState();
@@ -1386,6 +1440,48 @@ export class OutdoorScene extends Phaser.Scene {
     this.startSipakPhase2(payload.playerRole);
   };
 
+  private emitQuestAndSocialRewards(params: {
+    activityId?: ActivityId;
+    won?: boolean;
+    summary?: string;
+    paddySold?: boolean;
+  }): void {
+    const relNotes: string[] = [];
+    if (params.activityId) {
+      relNotes.push(
+        ...awardActivitySocialBonus(params.activityId, Boolean(params.won), params.summary)
+      );
+    }
+
+    const mq = questState.evaluateMainQuestTriggers({
+      day: gameState.day,
+      paddySold: params.paddySold,
+      completedActivityId: params.activityId,
+      cultureCount: gameState.unlockedCultureIds.length,
+    });
+    if (mq) {
+      const mqRel = applyMainQuestRewards(mq);
+      const suffix = mqRel.length > 0 ? ` (${mqRel.join(', ')})` : '';
+      this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!${suffix}`, '#86efac');
+    }
+
+    const doneSides = questState.evaluateSideQuestTriggers({
+      day: gameState.day,
+      getFriendship: (id) => socialState.getState(id).friendship,
+      completedActivityId: params.activityId,
+      paddySold: params.paddySold,
+    });
+    for (const sq of doneSides) {
+      const extras = applySideQuestRewards(sq);
+      const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+      this.game.events.emit('ui:toast', `Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
+    }
+
+    if (relNotes.length > 0) {
+      this.game.events.emit('ui:toast', `Relasi: ${relNotes.join(' • ')}`, '#86efac');
+    }
+  }
+
   private handleMinigameDone = (payload: {
     game: ActivityId;
     won: boolean;
@@ -1394,15 +1490,11 @@ export class OutdoorScene extends Phaser.Scene {
     this.refreshSawahTexture();
     this.refreshTimeTint();
     questState.recordActivityEvent(payload.summary);
-    const mq = questState.evaluateMainQuestTriggers({
-      day: gameState.day,
-      completedActivityId: payload.game,
-      cultureCount: gameState.unlockedCultureIds.length,
+    this.emitQuestAndSocialRewards({
+      activityId: payload.game,
+      won: payload.won,
+      summary: payload.summary,
     });
-    if (mq) {
-      if (mq.rewardMoney) gameState.addMoney(mq.rewardMoney);
-      this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!`, '#86efac');
-    }
     this.game.events.emit(
       'ui:toast',
       payload.summary,
@@ -1466,7 +1558,7 @@ export class OutdoorScene extends Phaser.Scene {
   }
 
   private updateRealTimeClock(delta: number): void {
-    if (this.midnightTriggered || isStoryClockLocked(gameState)) {
+    if (this.midnightTriggered || this.prologue?.isActive || isStoryClockLocked(gameState)) {
       return;
     }
     const cap = getEffectiveClockCap(gameState);
@@ -1529,6 +1621,7 @@ export class OutdoorScene extends Phaser.Scene {
     const closedAt = Number(this.registry.get('uiModalClosedAt') ?? 0);
     return (
       this.transitioning ||
+      Boolean(this.prologue?.isActive) ||
       Boolean(this.registry.get('uiModalOpen')) ||
       Date.now() - closedAt < 180
     );
@@ -1562,7 +1655,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.kincirBarContainer.setVisible(false);
       audioEngine.setFootsteps(false);
       // Living world: talking NPC stops & faces Rizal while OTHER villagers keep wandering!
-      if (!this.transitioning && !this.sipak?.active) {
+      if (!this.transitioning && !this.sipak?.active && !this.prologue?.isActive) {
         this.updateLivingNpcs(time, delta, true);
       }
       return;
@@ -1615,8 +1708,9 @@ export class OutdoorScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Update Sipak Tekong Phase 2 if active (waktu dijeda selama pertandingan)
+    // Update Sipak Tekong Phase 2 if active (waktu dijeda; warga lain tetap berjalan tanpa bubble sapaan)
     if (this.sipak && this.sipak.active) {
+      this.updateLivingNpcs(time, delta, true);
       this.updateSipakMatch(time, delta, sprinting);
       return;
     }
@@ -1928,16 +2022,12 @@ export class OutdoorScene extends Phaser.Scene {
     gameState.addMoney(2500);
     gameState.markActivityDone('nanam_padi');
     questState.recordActivityEvent('Menyetor gabah hasil panen ke Rangkiang.');
-    const mq = questState.evaluateMainQuestTriggers({
-      day: gameState.day,
+    this.emitQuestAndSocialRewards({
+      activityId: 'nanam_padi',
+      won: true,
       paddySold: true,
-      completedActivityId: 'nanam_padi',
-      cultureCount: gameState.unlockedCultureIds.length,
+      summary: 'Menyetor gabah hasil panen ke Rangkiang.',
     });
-    if (mq) {
-      if (mq.rewardMoney) gameState.addMoney(mq.rewardMoney);
-      this.game.events.emit('ui:toast', `Misi Utama Selesai: ${mq.title}!`, '#86efac');
-    }
     gameState.advanceMinutes(
       getActivityDurationMinutes('nanam_padi'),
       getEffectiveClockCap(gameState)
@@ -2832,6 +2922,12 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     this.cleanupSipakMatch(true);
+    questState.recordActivityEvent(`Sipak Tekong selesai (skor ${finalScore}). ${reason}`);
+    this.emitQuestAndSocialRewards({
+      activityId: 'sipak_tekong',
+      won: playerWon,
+      summary: `Sipak Tekong selesai (skor ${finalScore}). ${reason}`,
+    });
 
     const rewardLine = rewardRp > 0 ? ` Hadiah: +Rp ${rewardRp.toLocaleString('id-ID')}.` : '';
     const endLines = playerWon

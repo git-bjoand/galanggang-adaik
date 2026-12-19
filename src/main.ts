@@ -11,6 +11,8 @@ import { TariGelombangScene } from './scenes/TariGelombangScene';
 import { PacuKabauScene } from './scenes/PacuKabauScene';
 import { LandikScene } from './scenes/LandikScene';
 import { SilekScene } from './scenes/SilekScene';
+import { PrologueOverlayScene } from './scenes/PrologueOverlayScene';
+import { KoaScene } from './scenes/KoaScene';
 
 // Render Phaser text at 2x resolution so UI and labels stay sharp at 1280x720.
 const originalTextFactory = Phaser.GameObjects.GameObjectFactory.prototype.text;
@@ -60,6 +62,8 @@ const config: Phaser.Types.Core.GameConfig = {
     PacuKabauScene,
     LandikScene,
     SilekScene,
+    PrologueOverlayScene,
+    KoaScene,
   ],
 };
 

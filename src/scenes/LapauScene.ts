@@ -7,6 +7,7 @@ import { audioEngine } from '../audio/AudioEngine';
 import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
 import { getNpcLocation } from '../data/npcSchedules';
 import type { NpcId } from '../data/npcProfiles';
+import { canStartActivity } from '../data/timeRules';
 
 interface LapauHotspot {
   id: 'tek_yanti' | 'npc' | 'exit';
@@ -63,6 +64,7 @@ export class LapauScene extends Phaser.Scene {
   private transitioning = false;
   private lastPlayerX = 0;
   private lastPlayerY = 0;
+  private lapauEntrySfx: Phaser.Sound.BaseSound | null = null;
 
   constructor() {
     super({ key: 'LapauScene' });
@@ -98,9 +100,20 @@ export class LapauScene extends Phaser.Scene {
 
     this.physics.add.collider(this.player, this.walls);
 
+    // Play signature Lapau entry SFX (ediGodok.mp3) when entering Lapau
+    if (!audioEngine.isMuted() && this.cache.audio.exists('sfx-edi-godok')) {
+      this.lapauEntrySfx = this.sound.add('sfx-edi-godok', { volume: 0.72 });
+      this.lapauEntrySfx.play();
+    }
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       unsubAtmo();
       audioEngine.setFootsteps(false);
+      if (this.lapauEntrySfx) {
+        this.lapauEntrySfx.stop();
+        this.lapauEntrySfx.destroy();
+        this.lapauEntrySfx = null;
+      }
     });
   }
 
@@ -136,24 +149,43 @@ export class LapauScene extends Phaser.Scene {
     this.addStaticCollider(nx(0.825), ny(0.585), nx(0.145), ny(0.175));
   }
 
-  private addNpcVisual(id: CharacterId, name: string, x: number, y: number, depthOverride?: number): void {
+  private addNpcVisual(
+    id: CharacterId,
+    name: string,
+    x: number,
+    y: number,
+    depthOverride?: number,
+    facing: 'down' | 'up' | 'left' | 'right' = 'down',
+    staticTextureKey?: string,
+    labelOffset?: { dx?: number; y?: number }
+  ): void {
+    const startFrame = facing === 'up' ? 6 : facing === 'left' ? 12 : facing === 'right' ? 18 : 24;
+    const useStatic = Boolean(staticTextureKey && this.textures.exists(staticTextureKey));
     const sprite = this.add
-      .sprite(x, y, id, 24)
+      .sprite(x, y, useStatic ? staticTextureKey! : id, useStatic ? 0 : startFrame)
       .setOrigin(0.5, 1)
       .setDepth(depthOverride ?? y);
-    if (this.anims.exists(`${id}-idle`)) {
-      sprite.anims.play(`${id}-idle`, true);
+    if (!useStatic) {
+      const idleKey = facing === 'down' ? `${id}-idle` : `${id}-idle-${facing}`;
+      if (this.anims.exists(idleKey)) {
+        sprite.anims.play(idleKey, true);
+      }
     }
 
     const label = this.add
-      .text(Math.round(x), Math.round(y - 44), name, {
-        fontFamily: 'monospace',
-        fontSize: '7px',
-        color: '#fff6da',
-        stroke: '#1e110a',
-        strokeThickness: 3,
-        fontStyle: 'bold',
-      })
+      .text(
+        Math.round(x + (labelOffset?.dx ?? 0)),
+        Math.round(labelOffset?.y ?? y - 44),
+        name,
+        {
+          fontFamily: 'monospace',
+          fontSize: '7px',
+          color: '#fff6da',
+          stroke: '#1e110a',
+          strokeThickness: 3,
+          fontStyle: 'bold',
+        }
+      )
       .setOrigin(0.5, 1)
       .setDepth(550)
       .setVisible(false);
@@ -193,6 +225,91 @@ export class LapauScene extends Phaser.Scene {
       dialogueKey: 'npc_uni_fitri',
       promptY: Math.max(14, fitriY - 54),
     });
+
+    // Koa / domino tabletop occluder so back-row players sit naturally behind the table
+    if (this.textures.exists('lapau-koa-tabletop')) {
+      this.add
+        .image(207, 155, 'lapau-koa-tabletop')
+        .setOrigin(0, 0)
+        .setDepth(170);
+    }
+
+    // MALAM koa table gang: Datuak Rajo Mudo, Mak Darman (back row facing down),
+    // Mak Sati & Uda Hendra (front bench facing up).
+    const koaPlayers: Array<{
+      id: CharacterId;
+      name: string;
+      label: string;
+      x: number;
+      y: number;
+      depth: number;
+      facing: 'down' | 'up';
+      dialogueKey: string;
+      staticTextureKey?: string;
+      labelOffset: { dx: number; y: number };
+    }> = [
+      {
+        id: 'datuak_rajo_mudo',
+        name: 'Datuak Rajo Mudo',
+        label: 'Datuak',
+        x: nx(0.575),
+        y: 176,
+        depth: 158,
+        facing: 'down',
+        dialogueKey: 'npc_datuak',
+        labelOffset: { dx: -8, y: 132 },
+      },
+      {
+        id: 'mak_darman',
+        name: 'Mak Darman',
+        label: 'Mak Darman',
+        x: nx(0.648),
+        y: 176,
+        depth: 158,
+        facing: 'down',
+        dialogueKey: 'npc_pacu',
+        labelOffset: { dx: 12, y: 132 },
+      },
+      {
+        id: 'mak_sati',
+        name: 'Mak Sati',
+        label: 'Mak Sati',
+        x: nx(0.575),
+        y: 197,
+        depth: 202,
+        facing: 'up',
+        dialogueKey: 'npc_silek',
+        staticTextureKey: 'koa-mak-sati-seated',
+        labelOffset: { dx: -10, y: 208 },
+      },
+      {
+        id: 'uda_hendra',
+        name: 'Uda Hendra',
+        label: 'Uda Hendra',
+        x: nx(0.648),
+        y: 197,
+        depth: 202,
+        facing: 'up',
+        dialogueKey: 'npc_uda_hendra',
+        staticTextureKey: 'koa-uda-hendra-seated',
+        labelOffset: { dx: 12, y: 208 },
+      },
+    ];
+
+    for (const p of koaPlayers) {
+      this.addNpcVisual(p.id, p.label, p.x, p.y, p.depth, p.facing, p.staticTextureKey, p.labelOffset);
+      this.hotspots.push({
+        id: 'npc',
+        label: `Main Koa • ${p.label}`,
+        x: p.x,
+        y: p.y,
+        radius: 36,
+        npcId: p.id,
+        npcName: p.name,
+        dialogueKey: p.dialogueKey,
+        promptY: Math.max(14, p.y - 52),
+      });
+    }
   }
 
   private buildExitHotspot(): void {
@@ -329,8 +446,12 @@ export class LapauScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Floating NPC name tags when nearby
+    // Floating NPC name tags when nearby (never show label for hidden scheduled NPCs)
     for (const npc of this.npcs) {
+      if (!npc.sprite.visible) {
+        npc.label.setVisible(false);
+        continue;
+      }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
       npc.label.setVisible(dist <= 66);
     }
@@ -407,12 +528,56 @@ export class LapauScene extends Phaser.Scene {
       if (h.id === 'npc' && h.npcId && h.dialogueKey) {
         audioEngine.sfxInteract();
         const script = DIALOGUES[h.dialogueKey];
+        const canSilek = h.npcId === 'mak_sati' && canStartActivity('silek', gameState).allowed;
+        const canKoa =
+          !canSilek &&
+          gameState.timeOfDay === 'MALAM' &&
+          (h.npcId === 'datuak_rajo_mudo' ||
+            h.npcId === 'mak_darman' ||
+            h.npcId === 'uda_hendra');
+        const firstTimeKoa = gameState.getQuestFlag('koa_tutorial_done') !== true;
+        const koaIntroLines =
+          h.npcId === 'datuak_rajo_mudo' && firstTimeKoa
+            ? [
+                {
+                  speaker: 'Datuak Rajo Mudo',
+                  side: 'right' as const,
+                  expression: 'happy',
+                  text: 'Eh Ijal, mampir juga ke Lapau malam-malam! Sini duduk di kursi Datuak — biar Datuak ajari cara main Koa!',
+                },
+                {
+                  speaker: 'Rizal',
+                  side: 'left' as const,
+                  expression: 'neutral',
+                  text: 'Boleh, Datuak! Biar aku coba main sama Mak Darman, Mak Sati, dan Uda Hendra.',
+                },
+              ]
+            : script?.lines;
         this.game.events.emit('ui:dialog', {
           speaker: h.npcName ?? h.label,
           npcId: h.npcId,
           npcExpression: script?.lines.find((l) => l.speaker !== 'Rizal')?.expression ?? 'neutral',
-          text: script?.lines[0]?.text ?? 'Halo, Rizal!',
-          lines: script?.lines,
+          text: koaIntroLines?.[0]?.text ?? 'Halo, Rizal!',
+          lines: koaIntroLines,
+          ...(canSilek
+            ? {
+                confirmLabel: 'Mulai Silek',
+                onConfirm: () => {
+                  if (this.transitioning) return;
+                  this.transitioning = true;
+                  this.scene.start('SilekScene');
+                },
+              }
+            : canKoa
+              ? {
+                  confirmLabel: firstTimeKoa ? 'Belajar Koa' : 'Main Koa!',
+                  onConfirm: () => {
+                    if (this.transitioning) return;
+                    this.transitioning = true;
+                    this.scene.start('KoaScene');
+                  },
+                }
+              : {}),
         });
         return;
       }

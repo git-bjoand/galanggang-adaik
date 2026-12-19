@@ -211,7 +211,7 @@ function runLocalFallback(
   const remainingDaily = Math.max(0, 6 - currentState.dailyGain);
   const rawScoreDelta = warmWords ? 1.5 : 0.4;
   const multiplier = isNadya && !currentState.sukuRevealed ? 1.4 : 1.0;
-  const appliedDelta = Math.min(remainingDaily, Math.round(rawScoreDelta * multiplier * 10) / 10);
+  let appliedDelta = Math.min(remainingDaily, Math.round(rawScoreDelta * multiplier * 10) / 10);
 
   let affectionDelta = 0;
   let romanceImpact = 'NONE';
@@ -230,7 +230,7 @@ function runLocalFallback(
     }
   }
 
-  const nextFriendship = Math.min(
+  let nextFriendship = Math.min(
     FRIENDSHIP_MAX,
     Math.round((currentState.friendship + appliedDelta) * 10) / 10
   );
@@ -259,6 +259,19 @@ function runLocalFallback(
   const isGreetingTopic = /\b(halo|hai|assalamualaikum|apa kabar|kabar|pagi|siang|sore|malam)\b/.test(lower);
   const isFamilyTopic = /\b(keluarga|ibu|ayah|orang tua|kampung|rumah|adat|suku)\b/.test(lower);
   const isActivityTopic = /\b(sawah|padi|sipak|tari|silek|layangan|landik|kerbau|pacu|alek|lapau|makan|latihan)\b/.test(lower);
+  const isDoingTopic = /\b(ngapain|sibuk|kegiatan|kerja|aktivitas|disini|di sini)\b/.test(lower);
+  const isFoodTopic = /\b(lapar|makan|nasi|lapau|jajan|minum|teh|kopi|gorengan)\b/.test(lower);
+  const isTiredTopic = /\b(capek|lelah|ngantuk|tidur|istirahat|malam)\b/.test(lower);
+  const isQuestTopic = /\b(misi|tugas|bantu|quest|alek|persiapan)\b/.test(lower);
+  const isCityTopic = /\b(kota|jakarta|sinyal|wifi|hp|game|sekolah|bosan|gabut)\b/.test(lower);
+
+  const pickVaried = (options: readonly string[]): string => {
+    let hash = day * 17 + Math.round(currentState.friendship);
+    for (let i = 0; i < lower.length; i++) {
+      hash = (hash * 31 + lower.charCodeAt(i)) >>> 0;
+    }
+    return options[hash % options.length] ?? options[0];
+  };
 
   const timeGreeting =
     tod === 'PAGI'
@@ -269,8 +282,46 @@ function runLocalFallback(
           ? 'sore-sore gini'
           : 'malam-malam begini';
 
+  const isApology = /\b(maaf|minta maaf|sorry|menyesal|khilaf)\b/.test(lower);
+  const isNegativeMood = currentState.friendship < 0;
+  const isHostileMood = currentState.friendship <= -26;
+
   let reply: string;
-  if (romanceImpact === 'FLUTTER') {
+  if (isNegativeMood && isApology) {
+    appliedDelta = Math.min(1.5, Math.max(0, 6.0 - currentState.dailyGain));
+    nextFriendship = Math.max(-50, Math.min(100, Math.round((currentState.friendship + appliedDelta) * 10) / 10));
+    expression = isHostileMood ? 'thinking' : 'neutral';
+    reply = isHostileMood
+      ? profile.isElder
+        ? `Hmm. Baiklah ${callName}, buktikan lewat perbuatan, jangan cuma minta maaf.`
+        : `Ya udah, aku denger maafmu, ${callName}. Jangan ulangi lagi.`
+      : profile.isElder
+        ? `Syukurlah kau mau minta maaf, ${callName}. Jaga sikapmu mulai sekarang.`
+        : `Ya sudah, aku maafkan, ${callName}. Lain kali lebih sopan ya.`;
+  } else if (isNegativeMood && romanceImpact !== 'CREEPY' && !isFamilyTopic) {
+    appliedDelta = 0;
+    nextFriendship = currentState.friendship;
+    expression = profile.id === 'datuak_rajo_mudo' ? 'stern' : 'annoyed';
+    reply = isHostileMood
+      ? profile.isElder
+        ? pickVaried([
+            `Cukup, ${callName}. Kalau tidak ada perlu penting, silakan pergi.`,
+            `Tidak usah berbasa-basi. Perbaiki dulu sikapmu, ${callName}.`,
+          ])
+        : pickVaried([
+            `Oh, masih berani nyapa juga, ${callName}? Singkat aja ya.`,
+            `Aku lagi males basa-basi sama kamu sekarang.`,
+          ])
+      : profile.isElder
+        ? pickVaried([
+            `Ya, ada perlu apa, ${callName}?`,
+            `Hmm. Singkat saja, saya sedang sibuk.`,
+          ])
+        : pickVaried([
+            `Ya. Ada apa, ${callName}?`,
+            `Hmm. Aku lagi kurang mood ngobrol panjang.`,
+          ]);
+  } else if (romanceImpact === 'FLUTTER') {
     reply =
       tier >= 3
         ? `Ih, ${callName}... ngomong gitu bikin salah tingkah aja di ${loc} ${timeGreeting}.`
@@ -307,20 +358,63 @@ function runLocalFallback(
         ? `Alhamdulillah, sopan juga kau, ${callName}. Pelan-pelan kenali adat kita di nagari ini.`
         : `Makasih ya, ${callName}. Senang mulai kenal dan ngobrol sama kamu.`;
     }
+  } else if (isDoingTopic) {
+    reply = profile.isElder
+      ? pickVaried([
+          `Lagi menikmati udara di ${loc} saja, ${callName}. Sekalian memantau keadaan nagari hari ke-${day} ini.`,
+          `Biasa, ${callName}, menjaga rutinitas ${timeGreeting} di ${loc}. Ada yang ingin kau tanyakan?`,
+        ])
+      : pickVaried([
+          `Lagi santai aja di ${loc} ${timeGreeting}, ${callName}. Kamu sendiri habis keliling ke mana?`,
+          `Cuma lihat-lihat suasana ${loc} nih, ${callName}. Tumben mampir, ada apa?`,
+        ]);
+  } else if (isFoodTopic) {
+    reply = profile.isElder
+      ? `Kalau sudah lapar, singgahlah ke Lapau Tek Yanti di luar sana, ${callName}. Nasi Kapau hangat bisa memulihkan tenagamu.`
+      : pickVaried([
+          `Duh, jadi pengen jajan di Lapau Tek Yanti nih, ${callName}! Katanya Nasi Kapau hari ini mantap.`,
+          `Kalau tenaga mulai turun, beli makanan di Tek Yanti aja di depan Lapau, ${callName}.`,
+        ]);
+  } else if (isTiredTopic) {
+    reply = profile.isElder
+      ? `Kalau badan sudah letih, pulanglah ke Surau saat malam tiba (${callName}, istirahat minimal pukul 18:30).`
+      : `Jangan dipaksa terus, ${callName}! Nanti malam istirahat di Surau sebelum pukul 24:00 biar stamina balik penuh.`;
+  } else if (isQuestTopic) {
+    const qHint = worldContext?.activeQuest
+      ? ` Sekarang kabarnya kamu lagi fokus ke "${worldContext.activeQuest}", ya?`
+      : '';
+    reply = profile.isElder
+      ? `Menjalankan amanah di nagari itu butuh kesabaran, ${callName}.${qHint}`
+      : `Semangat terus buat kegiatan di nagari, ${callName}!${qHint} Cek aja Jurnal kalau lupa tujuan.`;
+  } else if (isCityTopic) {
+    reply = profile.isElder
+      ? `Hidup di kampung memang beda dengan kota, ${callName}, tapi justru ketenangan nagari inilah yang mendewasakan diri.`
+      : pickVaried([
+          `Haha, di sini memang nggak ada sinyal sekencang kota, ${callName}, tapi seru juga kan suasana kampungnya?`,
+          `Santai aja, ${callName}, lama-lama juga betah nggak pegang HP terus di ${loc}.`,
+        ]);
   } else if (tier >= 3 && lastMemory) {
     reply = profile.isElder
       ? `Begitu ya, ${callName}. Sejalan dengan yang pernah kita bicarakan sebelumnya di nagari.`
       : `Iya juga ya, ${callName}. Jadi ingat obrolan kita waktu itu soal "${lastMemory.slice(0, 50)}".`;
   } else {
     reply = profile.isElder
-      ? `Hmm, begitu rupanya, ${callName}. Pelajari baik-baik hidup di nagari selama hari ke-${day} ini.`
-      : `Oh begitu ya, ${callName}. Kalau lagi di ${loc} ${timeGreeting}, santai aja cerita.`;
+      ? pickVaried([
+          `Hmm, begitu rupanya, ${callName}. Pelajari baik-baik hidup di nagari selama hari ke-${day} ini.`,
+          `Menarik juga pandanganmu, ${callName}. Ambil hikmahnya perlahan-lahan ya.`,
+          `Baiklah, ${callName}. Setiap hari di ranah Minang ini selalu punya cerita sendiri.`,
+        ])
+      : pickVaried([
+          `Oh gitu ya, ${callName}! Lumayan seru juga dengar ceritamu ${timeGreeting}.`,
+          `Wah, bisa gitu juga ya, ${callName}. Terus habis ini kamu mau ke mana?`,
+          `Haha, iya juga sih, ${callName}. Di ${loc} hari ke-${day} ini memang lagi ramai suasana.`,
+        ]);
   }
 
   return {
     reply,
     expression: resolveNpcExpression(profile.id, expression),
-    socialImpact: warmWords ? 'WARM' : 'FLAT',
+    socialImpact: isNegativeMood && isApology ? 'WARM' : warmWords && !isNegativeMood ? 'WARM' : 'FLAT',
     romanceImpact,
     scoreDelta: appliedDelta,
     affectionDelta,
@@ -356,6 +450,8 @@ export async function requestNpcChat(params: {
     timePhase,
     timeOfDay: timePhase,
     location: params.worldContext.location ?? 'Nagari Minang',
+    activeQuest: params.worldContext.activeQuest,
+    recentActivity: params.worldContext.recentActivity,
   };
 
   try {
@@ -378,6 +474,9 @@ export async function requestNpcChat(params: {
     }
 
     const data = (await response.json()) as ChatApiResponse;
+    if (data.llmMode === 'offline_fallback' || data.llmMode === 'fallback') {
+      console.warn('[Chat] Server returned fallback mode:', data.llmMode);
+    }
     return {
       ...data,
       expression: resolveNpcExpression(params.npcId, data.expression ?? 'neutral'),
@@ -386,6 +485,7 @@ export async function requestNpcChat(params: {
     if (params.signal?.aborted) {
       throw err;
     }
+    console.warn('[Chat] Gagal terhubung ke backend /api/chat, memakai balasan lokal sementara:', err);
     if (!profile) {
       return {
         reply: 'Sebentar ya Zal, coba ulangi sebentar lagi...',

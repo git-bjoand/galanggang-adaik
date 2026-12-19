@@ -54,6 +54,10 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('interior-rumah-gadang', 'assets/maps/interior-rumah-gadang.jpg');
     this.load.image('interior-surau', 'assets/maps/interior-surau.png');
     this.load.image('interior-lapau', 'assets/maps/interior-lapau.png');
+    this.load.image('lapau-koa-tabletop', 'assets/maps/lapau-koa-tabletop.png');
+    this.load.image('koa-mak-sati-seated', 'assets/maps/koa-mak-sati-seated.png');
+    this.load.image('koa-uda-hendra-seated', 'assets/maps/koa-uda-hendra-seated.png');
+    this.load.audio('sfx-edi-godok', 'assets/audio/sfx/ediGodok.mp3');
     this.load.image('dialog-rizal-neutral', 'assets/dialog/rizal/neutral.png');
     for (const id of CHARACTER_IDS) {
       this.load.spritesheet(id, `assets/characters/${id}-sheet.png`, {
@@ -97,6 +101,8 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('occluder-rangkiang', 'assets/occluders/occluder-rangkiang.png');
     this.load.image('occluder-lapau', 'assets/occluders/occluder-lapau.png');
     this.load.image('occluder-tree-plaza', 'assets/occluders/occluder-tree-plaza.png');
+    this.load.image('occluder-bamboo-left', 'assets/occluders/occluder-bamboo-left.png');
+    this.load.image('occluder-bamboo-right', 'assets/occluders/occluder-bamboo-right.png');
     this.load.json('outdoor-collision', 'assets/maps/outdoor-collision.json');
     this.load.json('tari-beatmap', 'assets/beatmaps/tari-gelombang.json');
     for (const heroId of [
@@ -109,11 +115,33 @@ export class PreloadScene extends Phaser.Scene {
     ]) {
       this.load.image(`culture-${heroId}`, `assets/heroes/${heroId}.jpg`);
     }
+    this.load.spritesheet('prolog-dodi', 'assets/prolog/dodi-sheet.png', {
+      frameWidth: 32,
+      frameHeight: 48,
+    });
+    this.load.spritesheet('prolog-siti', 'assets/prolog/siti-sheet.png', {
+      frameWidth: 32,
+      frameHeight: 48,
+    });
+    this.load.spritesheet('prolog-sedan', 'assets/prolog/mobil-sedan-sheet.png', {
+      frameWidth: 96,
+      frameHeight: 96,
+    });
+    this.load.image('prolog-dodi-portrait', 'assets/prolog/dodi-portrait.png');
+    this.load.image('prolog-dodi-portrait-stern', 'assets/prolog/dodi-portrait-stern.png');
+    this.load.image('prolog-siti-portrait', 'assets/prolog/siti-portrait.png');
+    this.load.image('prolog-portrait-rizal-thinking', 'assets/dialog/rizal/thinking.png');
+    this.load.image('prolog-portrait-datuak', 'assets/dialog/datuak_rajo_mudo/explaining.png');
+    this.load.image('prolog-portrait-anduang', 'assets/dialog/anduang_ros/happy.png');
+    for (let i = 0; i < 9; i++) {
+      this.load.image(`koa_${i}`, `assets/koa/koa_${i}.png`);
+    }
   }
 
   create(): void {
     generateProceduralAssets(this);
     this.createCharacterAnimations();
+    this.createPrologAnimations();
     this.createWorldAnimations();
 
     this.scene.start('OutdoorScene');
@@ -197,6 +225,52 @@ export class PreloadScene extends Phaser.Scene {
             repeat: -1,
           });
         }
+      }
+    }
+  }
+
+  private createPrologAnimations(): void {
+    const walkDirs: Array<{ name: string; row: number }> = [
+      { name: 'down', row: 0 },
+      { name: 'up', row: 1 },
+      { name: 'left', row: 2 },
+      { name: 'right', row: 3 },
+    ];
+
+    for (const key of ['prolog-dodi', 'prolog-siti']) {
+      for (const { name, row } of walkDirs) {
+        const start = row * 6;
+        const walkKey = `${key}-walk-${name}`;
+        if (!this.anims.exists(walkKey)) {
+          this.anims.create({
+            key: walkKey,
+            frames: this.anims.generateFrameNumbers(key, { start, end: start + 5 }),
+            frameRate: 8,
+            repeat: -1,
+          });
+        }
+        const idleKey = `${key}-idle-${name}`;
+        if (!this.anims.exists(idleKey)) {
+          this.anims.create({
+            key: idleKey,
+            frames: [{ key, frame: start }],
+            frameRate: 1,
+            repeat: 0,
+          });
+        }
+      }
+    }
+
+    for (const { name, row } of walkDirs) {
+      const start = row * 4;
+      const carKey = `prolog-sedan-${name}`;
+      if (!this.anims.exists(carKey)) {
+        this.anims.create({
+          key: carKey,
+          frames: this.anims.generateFrameNumbers('prolog-sedan', { start, end: start + 3 }),
+          frameRate: 8,
+          repeat: -1,
+        });
       }
     }
   }

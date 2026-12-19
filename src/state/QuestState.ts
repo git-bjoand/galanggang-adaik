@@ -330,6 +330,42 @@ export class QuestStateManager {
     return sq;
   }
 
+  evaluateSideQuestTriggers(context: {
+    day: number;
+    getFriendship: (npcId: string) => number;
+    talkedNpcId?: string;
+    completedActivityId?: ActivityId;
+    paddySold?: boolean;
+    cultureUnlocked?: boolean;
+  }): SideQuestDef[] {
+    const eligible = this.getAvailableSideQuests(context.day, context.getFriendship);
+    const completed: SideQuestDef[] = [];
+    for (const sq of eligible) {
+      let met = false;
+      switch (sq.completionAction) {
+        case 'talk_npc':
+          met = Boolean(context.talkedNpcId && context.talkedNpcId === sq.npcId);
+          break;
+        case 'activity_done':
+          met = Boolean(
+            sq.targetActivityId && context.completedActivityId === sq.targetActivityId
+          );
+          break;
+        case 'paddy_sell':
+          met = Boolean(context.paddySold);
+          break;
+        case 'culture_unlock':
+          met = Boolean(context.cultureUnlocked);
+          break;
+      }
+      if (met) {
+        const done = this.completeSideQuest(sq.id);
+        if (done) completed.push(done);
+      }
+    }
+    return completed;
+  }
+
   /** Computes ending branch based on relationship, nagari contribution, and cultural knowledge. */
   getEndingSummary(cultureCount: number, totalFriendship: number): string {
     if (this.data.reputation >= 80 && cultureCount >= 7 && totalFriendship >= 300) {
