@@ -1,438 +1,96 @@
 {
-  "bpm": 112,
-  "durationMs": 38000,
+  "bpm": 95,
+  "durationMs": 40990,
   "notes": [
-    {
-      "timeMs": 2000,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 2536,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 3071,
-      "lane": 1,
-      "pitch": 1,
-      "accent": true
-    },
-    {
-      "timeMs": 3607,
-      "lane": 3,
-      "pitch": 3
-    },
-    {
-      "timeMs": 4143,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 4679,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 5214,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 5750,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 6286,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 6554,
-      "lane": 1,
-      "pitch": 1
-    },
-    {
-      "timeMs": 6821,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 7357,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 7625,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 7893,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 8429,
-      "lane": 0,
-      "pitch": 1,
-      "accent": true
-    },
-    {
-      "timeMs": 8696,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 8964,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 9500,
-      "lane": 2,
-      "pitch": 2,
-      "accent": true
-    },
-    {
-      "timeMs": 10036,
-      "lane": 1,
-      "pitch": 0
-    },
-    {
-      "timeMs": 10571,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 10839,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 11107,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 11375,
-      "lane": 0,
-      "pitch": 1
-    },
-    {
-      "timeMs": 11643,
-      "lane": 1,
-      "pitch": 2,
-      "accent": true
-    },
-    {
-      "timeMs": 12179,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 12714,
-      "lane": 3,
-      "pitch": 5,
-      "accent": true
-    },
-    {
-      "timeMs": 12982,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 13250,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 13786,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 14054,
-      "lane": 1,
-      "pitch": 1
-    },
-    {
-      "timeMs": 14321,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 14857,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 15393,
-      "lane": 0,
-      "pitch": 2
-    },
-    {
-      "timeMs": 15661,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 15929,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 16464,
-      "lane": 1,
-      "pitch": 1
-    },
-    {
-      "timeMs": 16732,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 17000,
-      "lane": 3,
-      "pitch": 5,
-      "accent": true
-    },
-    {
-      "timeMs": 17536,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 17804,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 18071,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 18607,
-      "lane": 2,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 19143,
-      "lane": 1,
-      "pitch": 1,
-      "accent": true
-    },
-    {
-      "timeMs": 19411,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 19679,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 19946,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 20214,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 20482,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 20750,
-      "lane": 3,
-      "pitch": 5
-    },
-    {
-      "timeMs": 21286,
-      "lane": 2,
-      "pitch": 3,
-      "accent": true
-    },
-    {
-      "timeMs": 21554,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 21821,
-      "lane": 0,
-      "pitch": 1
-    },
-    {
-      "timeMs": 22089,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 22357,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 22893,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 23429,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 23696,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 23964,
-      "lane": 1,
-      "pitch": 1
-    },
-    {
-      "timeMs": 24232,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 24500,
-      "lane": 2,
-      "pitch": 3,
-      "accent": true
-    },
-    {
-      "timeMs": 24768,
-      "lane": 0,
-      "pitch": 1
-    },
-    {
-      "timeMs": 25036,
-      "lane": 3,
-      "pitch": 5
-    },
-    {
-      "timeMs": 25571,
-      "lane": 1,
-      "pitch": 2,
-      "accent": true
-    },
-    {
-      "timeMs": 26107,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 26375,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 26643,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 26911,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 27179,
-      "lane": 3,
-      "pitch": 5,
-      "accent": true
-    },
-    {
-      "timeMs": 27714,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 28250,
-      "lane": 2,
-      "pitch": 2
-    },
-    {
-      "timeMs": 28786,
-      "lane": 1,
-      "pitch": 1,
-      "accent": true
-    },
-    {
-      "timeMs": 29054,
-      "lane": 3,
-      "pitch": 4
-    },
-    {
-      "timeMs": 29321,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 29857,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 30125,
-      "lane": 1,
-      "pitch": 2
-    },
-    {
-      "timeMs": 30393,
-      "lane": 3,
-      "pitch": 4,
-      "accent": true
-    },
-    {
-      "timeMs": 30929,
-      "lane": 2,
-      "pitch": 3
-    },
-    {
-      "timeMs": 31196,
-      "lane": 1,
-      "pitch": 1
-    },
-    {
-      "timeMs": 31464,
-      "lane": 0,
-      "pitch": 0,
-      "accent": true
-    },
-    {
-      "timeMs": 32000,
-      "lane": 3,
-      "pitch": 5,
-      "accent": true
-    }
+    { "timeMs": 568, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 1515, "lane": 3, "pitch": 5 },
+    { "timeMs": 1831, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 2463, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 3094, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 3410, "lane": 0, "pitch": 0 },
+    { "timeMs": 3726, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 4042, "lane": 1, "pitch": 2 },
+    { "timeMs": 4358, "lane": 0, "pitch": 0 },
+    { "timeMs": 4989, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 5305, "lane": 3, "pitch": 5 },
+    { "timeMs": 5621, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 6252, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 6568, "lane": 3, "pitch": 5 },
+    { "timeMs": 7516, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 8147, "lane": 2, "pitch": 3 },
+    { "timeMs": 8779, "lane": 3, "pitch": 5 },
+    { "timeMs": 10358, "lane": 1, "pitch": 2 },
+    { "timeMs": 11305, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 11937, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 12253, "lane": 0, "pitch": 0 },
+    { "timeMs": 12568, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 12884, "lane": 1, "pitch": 2 },
+    { "timeMs": 13200, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 13516, "lane": 0, "pitch": 0 },
+    { "timeMs": 13832, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 14147, "lane": 1, "pitch": 2 },
+    { "timeMs": 14779, "lane": 2, "pitch": 3 },
+    { "timeMs": 15095, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 15411, "lane": 3, "pitch": 5 },
+    { "timeMs": 15726, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 16358, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 16674, "lane": 3, "pitch": 5 },
+    { "timeMs": 16990, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 17621, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 18253, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 18884, "lane": 3, "pitch": 5 },
+    { "timeMs": 20148, "lane": 1, "pitch": 2 },
+    { "timeMs": 20463, "lane": 3, "pitch": 5 },
+    { "timeMs": 20779, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 21411, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 22042, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 22358, "lane": 0, "pitch": 0 },
+    { "timeMs": 22674, "lane": 3, "pitch": 5 },
+    { "timeMs": 22990, "lane": 1, "pitch": 2 },
+    { "timeMs": 23306, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 23621, "lane": 0, "pitch": 0 },
+    { "timeMs": 23937, "lane": 3, "pitch": 5 },
+    { "timeMs": 24253, "lane": 1, "pitch": 2 },
+    { "timeMs": 24569, "lane": 0, "pitch": 0 },
+    { "timeMs": 24885, "lane": 2, "pitch": 3 },
+    { "timeMs": 25200, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 25516, "lane": 3, "pitch": 5 },
+    { "timeMs": 25832, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 26148, "lane": 2, "pitch": 3 },
+    { "timeMs": 26464, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 26779, "lane": 3, "pitch": 5 },
+    { "timeMs": 27095, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 27411, "lane": 0, "pitch": 0 },
+    { "timeMs": 27727, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 28043, "lane": 1, "pitch": 2 },
+    { "timeMs": 28358, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 28990, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 30253, "lane": 1, "pitch": 2 },
+    { "timeMs": 30885, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 31516, "lane": 1, "pitch": 2 },
+    { "timeMs": 32148, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 32464, "lane": 0, "pitch": 0 },
+    { "timeMs": 32780, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 33095, "lane": 1, "pitch": 2 },
+    { "timeMs": 33411, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 33727, "lane": 0, "pitch": 0 },
+    { "timeMs": 34043, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 34359, "lane": 1, "pitch": 2 },
+    { "timeMs": 34674, "lane": 0, "pitch": 0, "accent": true },
+    { "timeMs": 34990, "lane": 2, "pitch": 3 },
+    { "timeMs": 35306, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 35622, "lane": 3, "pitch": 5 },
+    { "timeMs": 36253, "lane": 2, "pitch": 3 },
+    { "timeMs": 36569, "lane": 1, "pitch": 2, "accent": true },
+    { "timeMs": 36885, "lane": 3, "pitch": 5 },
+    { "timeMs": 37201, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 37517, "lane": 0, "pitch": 0 },
+    { "timeMs": 37832, "lane": 3, "pitch": 5, "accent": true },
+    { "timeMs": 38148, "lane": 1, "pitch": 2 },
+    { "timeMs": 38464, "lane": 2, "pitch": 3, "accent": true },
+    { "timeMs": 39096, "lane": 3, "pitch": 5 },
+    { "timeMs": 39411, "lane": 1, "pitch": 2 },
+    { "timeMs": 40359, "lane": 3, "pitch": 5 },
+    { "timeMs": 40675, "lane": 1, "pitch": 2 }
   ]
 }

@@ -6,8 +6,22 @@ export const BGM_TRACKS = {
   nagari: 'assets/audio/bgm/bansi.mp3',
   silek: 'assets/audio/bgm/soundSIlat.mp3',
   pacu: 'assets/audio/bgm/soundPacuJawi.mp3',
+  tari: 'assets/audio/bgm/tariGelombang.mp3',
 } as const;
-const BGM_TRACK_VOLUME = 0.38;
+const BGM_TRACK_VOLUME: Record<keyof typeof BGM_TRACKS, number> = {
+  nagari: 0.38,
+  silek: 0.38,
+  pacu: 0.38,
+  tari: 0.5,
+};
+// Only the looping ambient tracks loop; the rhythm-game track plays once
+// and is stopped when the chart ends.
+const BGM_TRACK_LOOP: Record<keyof typeof BGM_TRACKS, boolean> = {
+  nagari: true,
+  silek: true,
+  pacu: true,
+  tari: false,
+};
 
 // One-shot sound effects loaded from mp3 (pooled so rapid taps overlap cleanly)
 export const SFX_TRACKS = {
@@ -40,6 +54,7 @@ export class AudioEngine {
   private bgmRunning = false;
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmTrackUrl: string | null = null;
+  private bgmTrack: BgmTrack = 'nagari';
   private bgmWanted = false;
   private bgmAudioFailed = false;
   private sfxPools = new Map<keyof typeof SFX_TRACKS, HTMLAudioElement[]>();
@@ -92,7 +107,8 @@ export class AudioEngine {
       );
     }
     if (this.bgmAudio) {
-      this.bgmAudio.volume = muted ? 0 : BGM_TRACK_VOLUME;
+      const vol = BGM_TRACK_VOLUME[this.bgmTrack];
+      this.bgmAudio.volume = muted ? 0 : vol;
     }
     if (muted) {
       for (const pool of this.sfxPools.values()) {
@@ -170,6 +186,7 @@ export class AudioEngine {
   startBgm(track: BgmTrack = 'nagari'): void {
     const url = BGM_TRACKS[track];
     this.bgmWanted = true;
+    this.bgmTrack = track;
     if (this.bgmAudio && this.bgmTrackUrl === url) {
       if (this.bgmAudio.paused) {
         this.tryPlayTrack();
@@ -185,14 +202,17 @@ export class AudioEngine {
     this.bgmTrackUrl = url;
     if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
       const audio = new Audio(url);
-      audio.loop = true;
+      audio.loop = BGM_TRACK_LOOP[track];
       audio.preload = 'auto';
-      audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME;
+      audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME[track];
       audio.addEventListener('error', () => {
         this.bgmAudioFailed = true;
         this.bgmAudio = null;
         this.bgmTrackUrl = null;
-        if (this.bgmWanted) {
+        // Looping ambient tracks fall back to the procedural melody; the
+        // rhythm-game track is handled by the scene (it owns its own synth
+        // accompaniment timed to the beatmap).
+        if (this.bgmWanted && BGM_TRACK_LOOP[this.bgmTrack]) {
           this.startProceduralBgm();
         }
       });
@@ -201,6 +221,24 @@ export class AudioEngine {
       return;
     }
     this.startProceduralBgm();
+  }
+
+  /**
+   * Playback position of the currently loaded BGM track in milliseconds, or null
+   * when no real track is loaded (procedural fallback / asset missing).
+   * Rhythm mini-games use this to lock their note clock to the actual audio.
+   */
+  getBgmPlaybackMs(): number | null {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return null;
+    return audio.currentTime * 1000;
+  }
+
+  /** True while the loaded BGM element is actively playing (not paused/ended). */
+  isBgmPlaying(): boolean {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return false;
+    return !audio.paused && !audio.ended;
   }
 
   private tryPlayTrack(): void {
@@ -215,7 +253,9 @@ export class AudioEngine {
         })
         .catch(() => {
           // Autoplay may be blocked before a gesture; procedural fallback keeps audio alive.
-          this.startProceduralBgm();
+          if (BGM_TRACK_LOOP[this.bgmTrack]) {
+            this.startProceduralBgm();
+          }
         });
     }
   }
