@@ -901,7 +901,6 @@ function drawKabauPair(
   bodyHi: string,
   bodyMid: string,
   bodyDark: string,
-  jockeyShirt: string,
 ): void {
   const out = '#2b1e16';
 
@@ -953,31 +952,17 @@ function drawKabauPair(
   px(ctx, 35, 36, 4, 6, bodyDark);
   px(ctx, 44, 35, 6, 9, out);
   px(ctx, 45, 36, 4, 7, bodyMid);
-
-  // Jockey standing dynamically on wooden yoke holding reins
-  px(ctx, 10, 14, 10, 13, out);
-  px(ctx, 11, 15, 8, 11, jockeyShirt);
-  px(ctx, 11, 8, 8, 7, out);
-  px(ctx, 12, 9, 6, 5, '#e2a372');
-  px(ctx, 10, 6, 10, 4, out);
-  px(ctx, 11, 7, 8, 2, '#b82520');
-  px(ctx, 19, 18, 8, 3, out);
-  px(ctx, 19, 19, 7, 1, '#e2a372');
-  px(ctx, 11, 26, 4, 8, out);
-  px(ctx, 12, 26, 2, 7, '#2d2b33');
-  px(ctx, 15, 26, 4, 8, out);
-  px(ctx, 16, 26, 2, 7, '#2d2b33');
 }
 
 function generateMinigameSprites(scene: Phaser.Scene): void {
   makeTex(scene, 'kabau-player', 64, 48, (ctx) =>
-    drawKabauPair(ctx, '#68717a', '#495057', '#2f353b', '#c82820'),
+    drawKabauPair(ctx, '#68717a', '#495057', '#2f353b'),
   );
   makeTex(scene, 'kabau-npc1', 64, 48, (ctx) =>
-    drawKabauPair(ctx, '#8c6a4f', '#6b4f3a', '#473324', '#2b7a78'),
+    drawKabauPair(ctx, '#8c6a4f', '#6b4f3a', '#473324'),
   );
   makeTex(scene, 'kabau-npc2', 64, 48, (ctx) =>
-    drawKabauPair(ctx, '#565661', '#3b3b42', '#25252b', '#d49a24'),
+    drawKabauPair(ctx, '#565661', '#3b3b42', '#25252b'),
   );
 
   // Landik Kites (48x48) — crisp outlined diamonds WITHOUT static baked tail (LandikScene draws animated tail!)

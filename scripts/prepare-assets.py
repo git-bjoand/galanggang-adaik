@@ -14,10 +14,12 @@ OUT_ASSETS = ROOT / "public" / "assets"
 OUT_ANIM = OUT_ASSETS / "anim"
 OUT_OCCLUDERS = OUT_ASSETS / "occluders"
 OUT_CHARACTERS = OUT_ASSETS / "characters"
+OUT_DIALOG = OUT_ASSETS / "dialog"
 OUT_ASSETS.mkdir(parents=True, exist_ok=True)
 OUT_ANIM.mkdir(parents=True, exist_ok=True)
 OUT_OCCLUDERS.mkdir(parents=True, exist_ok=True)
 OUT_CHARACTERS.mkdir(parents=True, exist_ok=True)
+OUT_DIALOG.mkdir(parents=True, exist_ok=True)
 
 
 def detect_bands(mask: np.ndarray, min_gap: int = 5, min_span: int = 20) -> list[tuple[int, int]]:
@@ -98,8 +100,32 @@ def prepare_all_character_sheets() -> None:
             print(f"Synced legacy {legacy_out}")
 
 
+def prepare_dialog_portraits(max_height: int = 640) -> None:
+    char_root = ROOT / "assets" / "character"
+    sources = sorted(char_root.glob("*/dialog/*.png"))
+    if not sources:
+        raise RuntimeError(f"No character dialog portraits found under {char_root}")
+
+    count = 0
+    for src_path in sources:
+        char_id = src_path.parent.parent.name
+        out_dir = OUT_DIALOG / char_id
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / src_path.name
+
+        im = Image.open(src_path).convert("RGBA")
+        if im.height > max_height:
+            new_w = max(1, int(round(im.width * (max_height / im.height))))
+            im = im.resize((new_w, max_height), Image.Resampling.LANCZOS)
+        im.save(out_path)
+        count += 1
+
+    print(f"Saved {count} dialog portraits under {OUT_DIALOG}")
+
+
 def prepare_character_sheet() -> None:
     prepare_all_character_sheets()
+    prepare_dialog_portraits()
 
 
 def dilate_mask(mask: np.ndarray, radius: int = 1) -> np.ndarray:

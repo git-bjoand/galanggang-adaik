@@ -5,12 +5,14 @@ import { gameState } from '../state/GameState';
 interface Racer {
   id: 'player' | 'npc1' | 'npc2';
   name: string;
+  charId: string;
   lane: number;
   laneY: number;
   worldX: number;
   velocity: number;
   finishTimeSec: number | null;
   sprite: Phaser.GameObjects.Image | Phaser.GameObjects.Rectangle;
+  jockey?: Phaser.GameObjects.Sprite;
   badge: Phaser.GameObjects.Text;
   dot: Phaser.GameObjects.Arc;
   bobPhase: number;
@@ -209,6 +211,7 @@ export class PacuKabauScene extends Phaser.Scene {
     const configs: Array<{
       id: 'player' | 'npc1' | 'npc2';
       name: string;
+      charId: string;
       tex: string;
       lane: number;
       dotColor: number;
@@ -218,7 +221,8 @@ export class PacuKabauScene extends Phaser.Scene {
     }> = [
       {
         id: 'npc1',
-        name: 'Binuang',
+        name: 'Rehan',
+        charId: 'rehan',
         tex: 'kabau-npc1',
         lane: 0,
         dotColor: 0xe85d54,
@@ -228,7 +232,8 @@ export class PacuKabauScene extends Phaser.Scene {
       },
       {
         id: 'player',
-        name: 'KAMU',
+        name: 'Rizal',
+        charId: 'rizal',
         tex: 'kabau-player',
         lane: 1,
         dotColor: 0xffe066,
@@ -238,7 +243,8 @@ export class PacuKabauScene extends Phaser.Scene {
       },
       {
         id: 'npc2',
-        name: 'Sati',
+        name: 'Farel',
+        charId: 'farel',
         tex: 'kabau-npc2',
         lane: 2,
         dotColor: 0x58a6ff,
@@ -260,8 +266,16 @@ export class PacuKabauScene extends Phaser.Scene {
           .setDepth(10 + cfg.lane);
       }
 
+      const jockey = this.textures.exists(cfg.charId)
+        ? this.add
+            .sprite(START_SCREEN_X - 20, y + 7, cfg.charId, 18)
+            .setOrigin(0.5, 1)
+            .setScale(0.95)
+            .setDepth(10 + cfg.lane + 0.2)
+        : undefined;
+
       const badge = this.add
-        .text(START_SCREEN_X, y - 26, cfg.name, {
+        .text(START_SCREEN_X, y - 36, cfg.name, {
           fontFamily: 'monospace',
           fontSize: '10px',
           fontStyle: 'bold',
@@ -280,12 +294,14 @@ export class PacuKabauScene extends Phaser.Scene {
       this.racers.push({
         id: cfg.id,
         name: cfg.name,
+        charId: cfg.charId,
         lane: cfg.lane,
         laneY: y,
         worldX: 0,
         velocity: 0,
         finishTimeSec: null,
         sprite,
+        jockey,
         badge,
         dot,
         bobPhase: cfg.lane * 1.4,
@@ -528,7 +544,11 @@ export class PacuKabauScene extends Phaser.Scene {
       const screenX = Math.round(START_SCREEN_X + (r.worldX - this.cameraX));
       const bobY = r.velocity > 15 ? Math.sin(r.bobPhase) * 3 : 0;
       r.sprite.setPosition(screenX, Math.round(r.laneY + bobY));
-      r.badge.setPosition(screenX, Math.round(r.laneY - 28 + bobY));
+      if (r.jockey) {
+        r.jockey.setPosition(screenX - 20, Math.round(r.laneY + 7 + bobY));
+        r.jockey.setAngle(r.velocity > 40 ? 6 : 0);
+      }
+      r.badge.setPosition(screenX, Math.round(r.laneY - 36 + bobY));
 
       const pct = Phaser.Math.Clamp(r.worldX / RACE_DISTANCE, 0, 1);
       r.dot.setPosition(Math.round(24 + pct * 300), 342);

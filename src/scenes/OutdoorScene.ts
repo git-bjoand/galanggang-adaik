@@ -120,6 +120,7 @@ const ROOF_PATCHES: RoofPatchSpec[] = [
   { key: 'occluder-gapura', x: 808, y: 438, depth: 564 },
   { key: 'occluder-rangkiang', x: 920, y: 244, depth: 368 },
   { key: 'occluder-lapau', x: 734, y: 636, depth: 730 },
+  { key: 'occluder-tree-plaza', x: 756.5, y: 334, depth: 432 },
 ];
 
 const RIVER_WAYPOINTS: Point[] = [
@@ -767,6 +768,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Tek Yanti',
+          npcId: 'tek_yanti',
+          npcExpression: 'happy',
           text: 'Singgah makan, Nak! Beli Makanan Lapau (Nasi Kapau hangat, +35 Stamina) seharga Rp 500?',
           confirmLabel: 'Beli Rp 500',
           onConfirm: () => {
@@ -798,6 +801,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Rehan',
+          npcId: 'rehan',
+          npcExpression: 'happy',
           text: 'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
           confirmLabel: 'Main!',
           onConfirm: () => this.launchMiniGame('SipakTekongThrowScene'),
@@ -817,6 +822,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Uni Rahmi',
+          npcId: 'uni_rahmi',
+          npcExpression: 'teaching',
           text: 'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
           confirmLabel: 'Menari!',
           onConfirm: () => this.launchMiniGame('TariGelombangScene'),
@@ -836,6 +843,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Mak Darman',
+          npcId: 'mak_darman',
+          npcExpression: 'happy',
           text: 'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
           confirmLabel: 'Balap!',
           onConfirm: () => this.launchMiniGame('PacuKabauScene'),
@@ -855,6 +864,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Diki',
+          npcId: 'diki',
+          npcExpression: 'happy',
           text: 'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
           confirmLabel: 'Adu Layangan!',
           onConfirm: () => this.launchMiniGame('LandikScene'),
@@ -874,6 +885,8 @@ export class OutdoorScene extends Phaser.Scene {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
           speaker: 'Mak Sati',
+          npcId: 'mak_sati',
+          npcExpression: 'neutral',
           text: 'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
           confirmLabel: 'Berlatih!',
           onConfirm: () => this.launchMiniGame('SilekScene'),

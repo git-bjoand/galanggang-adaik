@@ -51,6 +51,7 @@ export class PreloadScene extends Phaser.Scene {
     });
 
     this.load.image('outdoor-map', 'assets/outdoor-map.png');
+    this.load.image('dialog-rizal-neutral', 'assets/dialog/rizal/neutral.png');
     for (const id of CHARACTER_IDS) {
       this.load.spritesheet(id, `assets/characters/${id}-sheet.png`, {
         frameWidth: 32,
@@ -84,6 +85,7 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('occluder-surau-roof', 'assets/occluders/occluder-surau-roof.png');
     this.load.image('occluder-rangkiang', 'assets/occluders/occluder-rangkiang.png');
     this.load.image('occluder-lapau', 'assets/occluders/occluder-lapau.png');
+    this.load.image('occluder-tree-plaza', 'assets/occluders/occluder-tree-plaza.png');
     this.load.json('outdoor-collision', 'assets/maps/outdoor-collision.json');
     this.load.json('tari-beatmap', 'assets/beatmaps/tari-gelombang.json');
   }

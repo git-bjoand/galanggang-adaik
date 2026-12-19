@@ -7,6 +7,7 @@ import {
   formatRupiah,
 } from '../state/GameState';
 import { CULTURE_ENTRIES, CultureEntry, getCultureEntry } from '../data/cultureData';
+import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
 import { audioEngine } from '../audio/AudioEngine';
 
 export interface DialogPayload {
@@ -15,6 +16,10 @@ export interface DialogPayload {
   confirmLabel?: string;
   onConfirm?: () => void;
   onCancel?: () => void;
+  npcId?: CharacterId;
+  npcExpression?: string;
+  playerExpression?: string;
+  activeSide?: 'left' | 'right';
 }
 
 export interface SipakHudPayload {
@@ -84,6 +89,7 @@ export class UIScene extends Phaser.Scene {
   private checklistOpen = false;
 
   // Bottom hotbar
+  private hotbarContainer!: Phaser.GameObjects.Container;
   private hotbarFrames: Phaser.GameObjects.Rectangle[] = [];
   private hotbarIcons: Phaser.GameObjects.Image[] = [];
   private hotbarCounts: Phaser.GameObjects.Text[] = [];
@@ -97,11 +103,14 @@ export class UIScene extends Phaser.Scene {
 
   // Dialog modal
   private dialogContainer!: Phaser.GameObjects.Container;
+  private dialogLeftPortrait!: Phaser.GameObjects.Image;
+  private dialogRightPortrait!: Phaser.GameObjects.Image;
   private dialogSpeakerText!: Phaser.GameObjects.Text;
   private dialogBodyText!: Phaser.GameObjects.Text;
   private dialogConfirmLabel!: Phaser.GameObjects.Text;
   private dialogConfirmBtn!: Phaser.GameObjects.Container;
   private currentDialog: DialogPayload | null = null;
+  private dialogRequestSeq = 0;
 
   // Encyclopedia modal
   private encycContainer!: Phaser.GameObjects.Container;
@@ -180,47 +189,47 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildTopLeftPanel(): void {
-    const bg = this.createPanelBg(8, 8, 166, 46);
-    const accent = this.add.rectangle(8, 8, 4, 46, 0xa8201a).setOrigin(0, 0);
+    const bg = this.createPanelBg(6, 6, 128, 34);
+    const accent = this.add.rectangle(6, 6, 3, 34, 0xa8201a).setOrigin(0, 0);
 
-    const stLabel = this.add.text(17, 13, 'STAMINA', {
+    const stLabel = this.add.text(13, 10, 'STAMINA', {
       fontFamily: 'monospace',
-      fontSize: '8px',
+      fontSize: '7px',
       color: '#e8d5b5',
       fontStyle: 'bold',
     });
 
-    const barBg = this.add.rectangle(62, 11, 102, 12, 0x120a07).setOrigin(0, 0);
+    const barBg = this.add.rectangle(50, 10, 74, 8, 0x120a07).setOrigin(0, 0);
     barBg.setStrokeStyle(1, 0x6e4f35);
 
-    this.staminaFill = this.add.rectangle(63, 12, 100, 10, 0x4cd964).setOrigin(0, 0);
+    this.staminaFill = this.add.rectangle(51, 11, 72, 6, 0x4cd964).setOrigin(0, 0);
     this.staminaText = this.add
-      .text(113, 17, '100/100', {
+      .text(87, 14, '100/100', {
         fontFamily: 'monospace',
-        fontSize: '8px',
+        fontSize: '6.5px',
         color: '#ffffff',
         stroke: '#120a07',
-        strokeThickness: 2,
+        strokeThickness: 1.5,
       })
       .setOrigin(0.5, 0.5);
 
-    const coinDot = this.add.circle(21, 38, 5, 0xf2c94c);
+    const coinDot = this.add.circle(16, 29, 3.5, 0xf2c94c);
     coinDot.setStrokeStyle(1, 0x996515);
 
-    this.moneyText = this.add.text(31, 32, 'Rp 12.450', {
+    this.moneyText = this.add.text(24, 24, 'Rp 12.450', {
       fontFamily: 'monospace',
-      fontSize: '11px',
+      fontSize: '9px',
       color: '#ffe082',
       fontStyle: 'bold',
     });
 
     this.adatBadge = this.add
-      .text(124, 34, 'ADAT', {
+      .text(96, 26, 'ADAT', {
         fontFamily: 'monospace',
-        fontSize: '8px',
+        fontSize: '6.5px',
         color: '#ffd84d',
         backgroundColor: '#7a1616',
-        padding: { x: 3, y: 1 },
+        padding: { x: 2, y: 1 },
       })
       .setVisible(false);
 
@@ -238,39 +247,39 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildTopRightPanel(): void {
-    const bg = this.createPanelBg(452, 8, 180, 42);
-    const accent = this.add.rectangle(628, 8, 4, 42, 0xc99838).setOrigin(0, 0);
+    const bg = this.createPanelBg(496, 6, 138, 32);
+    const accent = this.add.rectangle(631, 6, 3, 32, 0xc99838).setOrigin(0, 0);
 
     this.locationText = this.add
-      .text(622, 12, 'Nagari Minang', {
+      .text(626, 9, 'Nagari Minang', {
         fontFamily: 'monospace',
-        fontSize: '11px',
+        fontSize: '9px',
         color: '#ffd875',
         fontStyle: 'bold',
       })
       .setOrigin(1, 0);
 
-    this.timeDot = this.add.circle(536, 35, 3.5, 0xffe082);
+    this.timeDot = this.add.circle(556, 26, 2.5, 0xffe082);
 
     this.dayTimeText = this.add
-      .text(622, 30, 'HARI 1 - PAGI', {
+      .text(626, 22, 'HARI 1 - PAGI', {
         fontFamily: 'monospace',
-        fontSize: '9px',
+        fontSize: '7.5px',
         color: '#f5e6cc',
       })
       .setOrigin(1, 0);
 
     // Compact buttons below top-right card
-    const checklistBtn = this.makeButton(452, 54, 72, 18, 'Tugas 0/6', 0x3b2217, () => {
+    const checklistBtn = this.makeButton(496, 41, 54, 14, 'Tugas 0/6', 0x3b2217, () => {
       this.toggleChecklist();
     });
     this.checklistBtnLabel = checklistBtn.label;
 
-    const paddyBtn = this.makeButton(528, 54, 62, 18, 'Padi +1', 0x264222, () => {
+    const paddyBtn = this.makeButton(553, 41, 46, 14, 'Padi +1', 0x264222, () => {
       this.triggerDebugPaddy();
     });
 
-    const muteBtn = this.makeButton(594, 54, 38, 18, 'SFX', 0x3b2217, () => {
+    const muteBtn = this.makeButton(602, 41, 32, 14, 'SFX', 0x3b2217, () => {
       audioEngine.unlock();
       audioEngine.toggleMute();
       this.refreshMuteButton();
@@ -296,7 +305,8 @@ export class UIScene extends Phaser.Scene {
     h: number,
     text: string,
     bgColor: number,
-    onClick: () => void
+    onClick: () => void,
+    fontSize = '7px'
   ): { container: Phaser.GameObjects.Container; label: Phaser.GameObjects.Text } {
     const container = this.add.container(x, y);
     const rect = this.add
@@ -308,7 +318,7 @@ export class UIScene extends Phaser.Scene {
     const label = this.add
       .text(w / 2, h / 2, text, {
         fontFamily: 'monospace',
-        fontSize: '8px',
+        fontSize,
         color: '#f7ecd2',
         fontStyle: 'bold',
       })
@@ -333,7 +343,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildChecklistPanel(): void {
-    this.checklistPanel = this.add.container(372, 76).setDepth(150).setVisible(false);
+    this.checklistPanel = this.add.container(388, 59).setDepth(150).setVisible(false);
 
     const bg = this.createPanelBg(0, 0, 260, 154, 0x1e110b, 0xd4a442, 0.96);
     const title = this.add.text(10, 6, 'CHECKLIST AKTIVITAS NAGARI', {
@@ -375,25 +385,27 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildHotbar(): void {
-    const slotSize = 34;
-    const gap = 4;
-    const pad = 6;
+    const slotSize = 26;
+    const gap = 3;
+    const pad = 4;
     const totalW = HOTBAR_ITEMS.length * slotSize + (HOTBAR_ITEMS.length - 1) * gap + pad * 2;
     const startX = Math.floor((640 - totalW) / 2);
-    const barY = 312;
+    const barY = 322;
 
     this.hotbarNameText = this.add
-      .text(320, barY - 12, '', {
+      .text(320, barY - 9, '', {
         fontFamily: 'monospace',
-        fontSize: '9px',
+        fontSize: '7.5px',
         color: '#fff4d4',
         backgroundColor: '#1f120bd8',
-        padding: { x: 6, y: 2 },
+        padding: { x: 5, y: 1 },
       })
       .setOrigin(0.5, 0.5);
 
+    this.hotbarContainer = this.add.container(0, 0);
     const barBg = this.createPanelBg(startX, barY, totalW, slotSize + pad * 2, 0x20120c, 0xc99838, 0.94);
-    this.hudRoot.add([this.hotbarNameText, barBg]);
+    this.hotbarContainer.add([this.hotbarNameText, barBg]);
+    this.hudRoot.add(this.hotbarContainer);
 
     this.hotbarFrames = [];
     this.hotbarIcons = [];
@@ -420,20 +432,20 @@ export class UIScene extends Phaser.Scene {
         }
       });
 
-      const keyNum = this.add.text(sx + 3, sy + 2, `${idx + 1}`, {
+      const keyNum = this.add.text(sx + 2, sy + 1, `${idx + 1}`, {
         fontFamily: 'monospace',
-        fontSize: '7px',
+        fontSize: '6px',
         color: '#cbb28c',
       });
 
       const icon = this.add
         .image(sx + slotSize / 2, sy + slotSize / 2 + 1, item.iconKey)
-        .setDisplaySize(20, 20);
+        .setDisplaySize(16, 16);
 
       const count = this.add
         .text(sx + slotSize - 2, sy + slotSize - 1, '', {
           fontFamily: 'monospace',
-          fontSize: '8px',
+          fontSize: '7px',
           color: '#ffe082',
           stroke: '#160c08',
           strokeThickness: 2,
@@ -444,12 +456,12 @@ export class UIScene extends Phaser.Scene {
       this.hotbarFrames.push(frame);
       this.hotbarIcons.push(icon);
       this.hotbarCounts.push(count);
-      this.hudRoot.add([frame, keyNum, icon, count]);
+      this.hotbarContainer.add([frame, keyNum, icon, count]);
     });
   }
 
   private buildSipakHud(): void {
-    this.sipakContainer = this.add.container(184, 8).setDepth(160).setVisible(false);
+    this.sipakContainer = this.add.container(190, 6).setDepth(160).setVisible(false);
     const bg = this.createPanelBg(0, 0, 260, 50, 0x381010, 0xffd84d, 0.94);
 
     this.sipakRoleText = this.add
@@ -483,38 +495,68 @@ export class UIScene extends Phaser.Scene {
   }
 
   private buildDialogBox(): void {
-    this.dialogContainer = this.add.container(80, 224).setDepth(260).setVisible(false);
+    this.dialogContainer = this.add.container(0, 0).setDepth(260).setVisible(false);
 
-    const bg = this.createPanelBg(0, 0, 480, 82, 0x1d110b, 0xe0b247, 0.97);
-    const speakerTag = this.add.rectangle(10, -10, 150, 18, 0x8f1d1d).setOrigin(0, 0);
+    this.dialogLeftPortrait = this.add
+      .image(84, 360, 'dialog-rizal-neutral')
+      .setOrigin(0.5, 1)
+      .setVisible(false);
+
+    this.dialogRightPortrait = this.add
+      .image(556, 360, 'dialog-rizal-neutral')
+      .setOrigin(0.5, 1)
+      .setVisible(false);
+
+    const bg = this.createPanelBg(128, 284, 384, 66, 0x1d110b, 0xe0b247, 0.97);
+    const speakerTag = this.add.rectangle(138, 275, 128, 15, 0x8f1d1d).setOrigin(0, 0);
     speakerTag.setStrokeStyle(1, 0xe0b247);
 
-    this.dialogSpeakerText = this.add.text(16, -7, 'NPC', {
+    this.dialogSpeakerText = this.add.text(144, 277, 'NPC', {
       fontFamily: 'monospace',
-      fontSize: '10px',
+      fontSize: '8.5px',
       color: '#fff2cc',
       fontStyle: 'bold',
     });
 
-    this.dialogBodyText = this.add.text(14, 14, '', {
+    this.dialogBodyText = this.add.text(140, 294, '', {
       fontFamily: 'monospace',
-      fontSize: '10px',
+      fontSize: '8.5px',
       color: '#f7ecd2',
-      wordWrap: { width: 452 },
-      lineSpacing: 4,
+      wordWrap: { width: 360 },
+      lineSpacing: 3,
     });
 
-    const cancelBtn = this.makeButton(284, 56, 86, 20, '[ESC] Tutup', 0x42251c, () => {
-      this.closeDialog(false);
-    });
+    const cancelBtn = this.makeButton(
+      362,
+      329,
+      68,
+      15,
+      '[ESC] Tutup',
+      0x42251c,
+      () => {
+        this.closeDialog(false);
+      },
+      '7px'
+    );
 
-    const confirmBtn = this.makeButton(378, 56, 92, 20, '[E] Mulai', 0x285c2a, () => {
-      this.closeDialog(true);
-    });
+    const confirmBtn = this.makeButton(
+      434,
+      329,
+      70,
+      15,
+      '[E] Mulai',
+      0x285c2a,
+      () => {
+        this.closeDialog(true);
+      },
+      '7px'
+    );
     this.dialogConfirmBtn = confirmBtn.container;
     this.dialogConfirmLabel = confirmBtn.label;
 
     this.dialogContainer.add([
+      this.dialogLeftPortrait,
+      this.dialogRightPortrait,
       bg,
       speakerTag,
       this.dialogSpeakerText,
@@ -847,8 +889,76 @@ export class UIScene extends Phaser.Scene {
   private syncModalRegistry(): void {
     const open = this.isModalOpen();
     this.registry.set('uiModalOpen', open);
+    if (this.hotbarContainer) {
+      this.hotbarContainer.setVisible(this.currentDialog === null);
+    }
     if (this.hotbarNameText) {
       this.hotbarNameText.setVisible(!open);
+    }
+  }
+
+  private applyPortrait(
+    img: Phaser.GameObjects.Image,
+    charId: CharacterId,
+    expression: string,
+    isActive: boolean,
+    baseX: number,
+    baseY: number,
+    requestSeq: number
+  ): void {
+    const safeExpr = expression.trim().toLowerCase() || 'neutral';
+    const texKey = `dialog-${charId}-${safeExpr}`;
+    const url = `assets/dialog/${charId}/${safeExpr}.png`;
+
+    const display = (key: string) => {
+      if (!this.currentDialog || this.dialogRequestSeq !== requestSeq) return;
+      const tex = this.textures.get(key);
+      tex.setFilter(Phaser.Textures.FilterMode.LINEAR);
+      img.setTexture(key);
+      const src = tex.getSourceImage() as HTMLImageElement | HTMLCanvasElement;
+      const natW = Math.max(1, src?.width || img.width || 1);
+      const natH = Math.max(1, src?.height || img.height || 1);
+      const targetH = isActive ? 275 : 255;
+      const maxW = 190;
+      const scale = Math.min(targetH / natH, maxW / natW);
+      img.setDisplaySize(Math.round(natW * scale), Math.round(natH * scale));
+      img.setPosition(baseX, baseY);
+      img.setTint(isActive ? 0xffffff : 0x999999);
+      img.setAlpha(isActive ? 1 : 0.88);
+      img.setVisible(true);
+    };
+
+    if (this.textures.exists(texKey)) {
+      display(texKey);
+      return;
+    }
+
+    img.setVisible(false);
+
+    const onComplete = (loadedKey: string) => {
+      if (loadedKey !== texKey) return;
+      cleanup();
+      display(texKey);
+    };
+
+    const onError = (file: Phaser.Loader.File) => {
+      if (file.key !== texKey) return;
+      cleanup();
+      if (safeExpr !== 'neutral') {
+        this.applyPortrait(img, charId, 'neutral', isActive, baseX, baseY, requestSeq);
+      }
+    };
+
+    const cleanup = () => {
+      this.load.off(`filecomplete-image-${texKey}`, onComplete);
+      this.load.off('loaderror', onError);
+    };
+
+    this.load.on(`filecomplete-image-${texKey}`, onComplete);
+    this.load.on('loaderror', onError);
+    this.load.image(texKey, url);
+    if (!this.load.isLoading()) {
+      this.load.start();
     }
   }
 
@@ -857,6 +967,9 @@ export class UIScene extends Phaser.Scene {
       this.closeEncyclopedia();
     }
     this.currentDialog = payload;
+    this.dialogRequestSeq += 1;
+    const seq = this.dialogRequestSeq;
+
     this.dialogSpeakerText.setText(payload.speaker);
     this.dialogBodyText.setText(payload.text);
 
@@ -867,6 +980,33 @@ export class UIScene extends Phaser.Scene {
       this.dialogConfirmBtn.setVisible(false);
     }
 
+    const npcId = payload.npcId ?? resolveCharacterIdFromSpeaker(payload.speaker);
+    const activeSide = payload.activeSide ?? (npcId ? 'right' : 'left');
+
+    this.applyPortrait(
+      this.dialogLeftPortrait,
+      'rizal',
+      payload.playerExpression ?? 'neutral',
+      activeSide === 'left',
+      84,
+      360,
+      seq
+    );
+
+    if (npcId) {
+      this.applyPortrait(
+        this.dialogRightPortrait,
+        npcId,
+        payload.npcExpression ?? 'neutral',
+        activeSide === 'right',
+        556,
+        360,
+        seq
+      );
+    } else {
+      this.dialogRightPortrait.setVisible(false);
+    }
+
     this.dialogContainer.setVisible(true);
     this.syncModalRegistry();
   }
@@ -875,6 +1015,9 @@ export class UIScene extends Phaser.Scene {
     if (!this.currentDialog) return;
     const dlg = this.currentDialog;
     this.currentDialog = null;
+    this.dialogRequestSeq += 1;
+    this.dialogLeftPortrait.setVisible(false);
+    this.dialogRightPortrait.setVisible(false);
     this.dialogContainer.setVisible(false);
     this.syncModalRegistry();
 
@@ -1063,7 +1206,7 @@ export class UIScene extends Phaser.Scene {
   private refreshUI(): void {
     // Stamina
     const pct = Phaser.Math.Clamp(gameState.stamina / 100, 0, 1);
-    this.staminaFill.width = Math.max(0, Math.round(100 * pct));
+    this.staminaFill.width = Math.max(0, Math.round(72 * pct));
     const stColor = pct > 0.5 ? 0x4cd964 : pct > 0.25 ? 0xf2c94c : 0xeb5757;
     this.staminaFill.setFillStyle(stColor);
     this.staminaText.setText(`${Math.round(gameState.stamina)}/100`);
@@ -1078,8 +1221,8 @@ export class UIScene extends Phaser.Scene {
     this.dayTimeText.setText(`HARI ${gameState.day} - ${gameState.timeOfDay}`);
     this.timeDot.setFillStyle(TIME_COLORS[gameState.timeOfDay] ?? 0xffe082);
     this.timeDot.setPosition(
-      Math.round(this.dayTimeText.x - this.dayTimeText.width - 8),
-      this.dayTimeText.y + 5
+      Math.round(this.dayTimeText.x - this.dayTimeText.width - 6),
+      this.dayTimeText.y + 4
     );
 
     // Checklist button & rows
