@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
+import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
 
 interface Cloud {
   x: number;
@@ -793,7 +794,10 @@ export class LandikScene extends Phaser.Scene {
       gameState.addMoney(1500);
       gameState.markActivityDone('landik');
       gameState.consumeStamina(10);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('landik'),
+        getEffectiveClockCap(gameState)
+      );
       audioEngine.sfxCoin();
     }
   }
@@ -865,7 +869,10 @@ export class LandikScene extends Phaser.Scene {
     if (!this.stateCommitted) {
       this.stateCommitted = true;
       gameState.consumeStamina(5);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('landik'),
+        getEffectiveClockCap(gameState)
+      );
     }
     const summary = this.resultWon
       ? 'Menang Malandik! Benang lawan putus, +Rp 1.500.'

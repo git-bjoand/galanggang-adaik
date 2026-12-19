@@ -5,10 +5,20 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 import {
+  DAY_END_MINUTE,
+  DAY_START_MINUTE,
   GameStateManager,
+  REAL_MS_PER_GAME_MINUTE,
   STORAGE_KEY,
+  deriveTimeOfDay,
+  formatGameClock,
   formatRupiah,
 } from '../src/state/GameState';
+import {
+  canStartActivity,
+  getEffectiveClockCap,
+  isStoryClockLocked,
+} from '../src/data/timeRules';
 import {
   GRID_SIZE,
   LANDMARKS,
@@ -83,6 +93,8 @@ runTest('GameStateManager: initial defaults & null storage safety', () => {
   const gs = new GameStateManager(null);
   assert.equal(gs.day, 1);
   assert.equal(gs.timeOfDay, 'PAGI');
+  assert.equal(gs.minuteOfDay, DAY_START_MINUTE);
+  assert.equal(gs.getFormattedClock(), '06:00');
   assert.equal(gs.money, 12450);
   assert.equal(gs.stamina, 100);
   assert.equal(gs.paddyState, 'IDLE');
@@ -897,6 +909,78 @@ runTest('assets/occluders: all 7 occluder PNGs exist, are RGBA, and have transpa
       assert.equal(archAlpha, 0, 'Gapura bottom-center archway must be transparent');
     }
   }
+});
+
+runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity windows & legacy migration', () => {
+  assert.equal(REAL_MS_PER_GAME_MINUTE, 500);
+  assert.equal(deriveTimeOfDay(10 * 60 + 59), 'PAGI');
+  assert.equal(deriveTimeOfDay(11 * 60), 'SIANG');
+  assert.equal(deriveTimeOfDay(14 * 60 + 59), 'SIANG');
+  assert.equal(deriveTimeOfDay(15 * 60), 'SORE');
+  assert.equal(deriveTimeOfDay(18 * 60 + 29), 'SORE');
+  assert.equal(deriveTimeOfDay(18 * 60 + 30), 'MALAM');
+
+  const storage = new MemoryStorage();
+  const gs = new GameStateManager(storage);
+  assert.equal(gs.minuteOfDay, 360);
+  assert.equal(formatGameClock(369), '06:00');
+  assert.equal(formatGameClock(370), '06:10');
+
+  // 30 seconds real-time = +1 in-game hour (06:00 -> 07:00)
+  const tick1h = gs.tickClock(30_000);
+  assert.equal(tick1h.minuteChanged, true);
+  assert.equal(gs.minuteOfDay, 420);
+  assert.equal(gs.getFormattedClock(), '07:00');
+  assert.equal(gs.timeOfDay, 'PAGI');
+
+  // Activity windows in PAGI: tari_gelombang allowed, silek & sipak_tekong blocked without quest override
+  assert.equal(canStartActivity('tari_gelombang', gs).allowed, true);
+  assert.equal(canStartActivity('sipak_tekong', gs).allowed, false);
+  assert.equal(canStartActivity('silek', gs).allowed, false);
+
+  // Quest override unlocks silek in morning
+  gs.setQuestFlag('silek_anytime', true);
+  const silekOverride = canStartActivity('silek', gs);
+  assert.equal(silekOverride.allowed, true);
+  assert.equal(silekOverride.bypassedByQuest, true);
+  gs.setQuestFlag('silek_anytime', undefined);
+
+  // Story time cap prevents advancing past 10:30
+  gs.setQuestFlag('storyTimeCapMinute', 10 * 60 + 30);
+  assert.equal(getEffectiveClockCap(gs), 10 * 60 + 30);
+  gs.advanceMinutes(300, getEffectiveClockCap(gs));
+  assert.equal(gs.minuteOfDay, 10 * 60 + 30);
+  assert.equal(isStoryClockLocked(gs), true);
+  gs.setQuestFlag('storyTimeCapMinute', undefined);
+  assert.equal(isStoryClockLocked(gs), false);
+
+  // Advance into MALAM (19:00) -> Silek opens, Landik closes
+  gs.setMinuteOfDay(19 * 60);
+  assert.equal(gs.timeOfDay, 'MALAM');
+  assert.equal(canStartActivity('silek', gs).allowed, true);
+  assert.equal(canStartActivity('landik', gs).allowed, false);
+
+  // Midnight pass-out -> sleepAtSurau(70)
+  const hitEnd = gs.advanceMinutes(5 * 60, DAY_END_MINUTE);
+  assert.equal(hitEnd.hitMidnight, true);
+  assert.equal(gs.minuteOfDay, DAY_END_MINUTE);
+  gs.sleepAtSurau(70);
+  assert.equal(gs.day, 2);
+  assert.equal(gs.minuteOfDay, DAY_START_MINUTE);
+  assert.equal(gs.timeOfDay, 'PAGI');
+  assert.equal(gs.stamina, 70);
+
+  // Legacy save migration (timeOfDay without minuteOfDay)
+  const legacyStorage = new MemoryStorage();
+  legacyStorage.setItem(
+    STORAGE_KEY,
+    JSON.stringify({ day: 3, timeOfDay: 'SORE', money: 5000, stamina: 80 }),
+  );
+  const migrated = new GameStateManager(legacyStorage);
+  assert.equal(migrated.day, 3);
+  assert.equal(migrated.timeOfDay, 'SORE');
+  assert.equal(migrated.minuteOfDay, 16 * 60);
+  assert.equal(migrated.getFormattedClock(), '16:00');
 });
 
 // ============================================================================

@@ -13,6 +13,10 @@ interface SurauHotspot {
   promptY?: number;
 }
 
+interface SurauInitData {
+  wakeReason?: 'midnight_passout';
+}
+
 // Fits 100% cleanly inside the HUD safe band (screenY 74..288, screenX 120..520)
 const ROOM_W = 400;
 const ROOM_H = 214;
@@ -43,9 +47,14 @@ export class SurauScene extends Phaser.Scene {
   private sleepBanner!: Phaser.GameObjects.Text;
 
   private busy = false;
+  private wakeReason?: 'midnight_passout';
 
   constructor() {
     super({ key: 'SurauScene' });
+  }
+
+  init(data?: SurauInitData): void {
+    this.wakeReason = data?.wakeReason;
   }
 
   create(): void {
@@ -88,6 +97,18 @@ export class SurauScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       audioEngine.setFootsteps(false);
     });
+
+    if (this.wakeReason === 'midnight_passout') {
+      this.wakeReason = undefined;
+      this.time.delayedCall(380, () => {
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Mak Sati',
+          npcId: 'mak_sati',
+          npcExpression: 'sigh',
+          text: `Semalam kau ketiduran di luar sampai pukul 24:00, Zal! Untung anak surau mengantarmu pulang. Hari ${gameState.day} PAGI (06:00) — stamina pulih 70%.`,
+        });
+      });
+    }
   }
 
   private addStaticCollider(x: number, y: number, w: number, h: number): void {

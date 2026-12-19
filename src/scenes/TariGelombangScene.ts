@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
+import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
 
 interface BeatmapNote {
   timeMs: number;
@@ -1021,7 +1022,10 @@ export class TariGelombangScene extends Phaser.Scene {
       gameState.addMoney(1500);
       gameState.markActivityDone('tari_gelombang');
       gameState.consumeStamina(10);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('tari_gelombang'),
+        getEffectiveClockCap(gameState)
+      );
       audioEngine.sfxCoin();
     }
 
@@ -1096,7 +1100,10 @@ export class TariGelombangScene extends Phaser.Scene {
     if (!this.stateCommitted) {
       this.stateCommitted = true;
       gameState.consumeStamina(5);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('tari_gelombang'),
+        getEffectiveClockCap(gameState)
+      );
     }
     const accuracy = this.computeAccuracy();
     const summary = this.resultWon

@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
+import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
 
 interface Racer {
   id: 'player' | 'npc1' | 'npc2';
@@ -697,7 +698,10 @@ export class PacuKabauScene extends Phaser.Scene {
       gameState.addMoney(2000);
       gameState.markActivityDone('pacu_kabau');
       gameState.consumeStamina(10);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('pacu_kabau'),
+        getEffectiveClockCap(gameState)
+      );
       audioEngine.sfxCoin();
     } else {
       audioEngine.sfxBuffalo();
@@ -775,7 +779,10 @@ export class PacuKabauScene extends Phaser.Scene {
     if (!this.stateCommitted) {
       this.stateCommitted = true;
       gameState.consumeStamina(5);
-      gameState.advanceTimeOfDay();
+      gameState.advanceMinutes(
+        getActivityDurationMinutes('pacu_kabau'),
+        getEffectiveClockCap(gameState)
+      );
     }
     const cleanSec = this.elapsedSec.toFixed(2);
     const summary = this.resultWon

@@ -1,5 +1,51 @@
 export type TimeOfDay = 'PAGI' | 'SIANG' | 'SORE' | 'MALAM';
 
+export type QuestFlagValue = boolean | number | string;
+
+export const REAL_MS_PER_GAME_MINUTE = 500; // 30 detik real = 1 jam game (60 menit)
+export const DAY_START_MINUTE = 6 * 60; // 06:00
+export const DAY_END_MINUTE = 24 * 60; // 24:00
+export const HUD_CLOCK_STEP_MINUTES = 10;
+
+export interface ClockTickResult {
+  minuteChanged: boolean;
+  phaseChanged: boolean;
+  hitMidnight: boolean;
+  previousTimeOfDay: TimeOfDay;
+  timeOfDay: TimeOfDay;
+}
+
+export function deriveTimeOfDay(minuteOfDay: number): TimeOfDay {
+  if (minuteOfDay < 11 * 60) return 'PAGI';
+  if (minuteOfDay < 15 * 60) return 'SIANG';
+  if (minuteOfDay < 18 * 60 + 30) return 'SORE';
+  return 'MALAM';
+}
+
+export function formatGameClock(
+  minuteOfDay: number,
+  stepMinutes = HUD_CLOCK_STEP_MINUTES,
+): string {
+  const clamped = Math.max(0, Math.min(DAY_END_MINUTE, Math.floor(minuteOfDay)));
+  const snapped = Math.floor(clamped / stepMinutes) * stepMinutes;
+  const hh = Math.floor(snapped / 60);
+  const mm = snapped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function defaultMinuteForTimeOfDay(tod: TimeOfDay): number {
+  switch (tod) {
+    case 'PAGI':
+      return 7 * 60;
+    case 'SIANG':
+      return 12 * 60;
+    case 'SORE':
+      return 16 * 60;
+    case 'MALAM':
+      return 20 * 60;
+  }
+}
+
 export type PaddyState =
   | 'IDLE'
   | 'PLOWED'
@@ -33,6 +79,7 @@ export interface InventoryData {
 export interface GameSaveData {
   day: number;
   timeOfDay: TimeOfDay;
+  minuteOfDay: number;
   money: number;
   stamina: number;
   paddyState: PaddyState;
@@ -42,6 +89,7 @@ export interface GameSaveData {
   inventory: InventoryData;
   completedActivities: ActivityId[];
   wearingAdatPreview: boolean;
+  questFlags: Record<string, QuestFlagValue>;
 }
 
 export const STORAGE_KEY = 'nagari_pixel_save_v1';
@@ -52,6 +100,7 @@ function createDefaultSaveData(): GameSaveData {
   return {
     day: 1,
     timeOfDay: 'PAGI',
+    minuteOfDay: DAY_START_MINUTE,
     money: 12450,
     stamina: 100,
     paddyState: 'IDLE',
@@ -69,6 +118,7 @@ function createDefaultSaveData(): GameSaveData {
     },
     completedActivities: [],
     wearingAdatPreview: false,
+    questFlags: {},
   };
 }
 
@@ -94,6 +144,7 @@ export class GameStateManager {
   private data: GameSaveData;
   private _location: LocationName = 'Nagari Minang';
   private _hotbarSlot = 0;
+  private clockAccumMs = 0;
   private listeners: Set<StateChangeListener> = new Set();
 
   constructor(storage?: Storage | null) {
@@ -110,11 +161,25 @@ export class GameStateManager {
       const raw = this.storage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
       const parsed = JSON.parse(raw) as Partial<GameSaveData>;
+      const savedTimeOfDay = TIME_ORDER.includes(parsed.timeOfDay as TimeOfDay)
+        ? (parsed.timeOfDay as TimeOfDay)
+        : defaults.timeOfDay;
+      const minuteOfDay =
+        typeof parsed.minuteOfDay === 'number' && Number.isFinite(parsed.minuteOfDay)
+          ? Math.max(DAY_START_MINUTE, Math.min(DAY_END_MINUTE, Math.floor(parsed.minuteOfDay)))
+          : defaultMinuteForTimeOfDay(savedTimeOfDay);
+      const questFlags: Record<string, QuestFlagValue> = {};
+      if (parsed.questFlags && typeof parsed.questFlags === 'object') {
+        for (const [k, v] of Object.entries(parsed.questFlags)) {
+          if (typeof v === 'boolean' || typeof v === 'number' || typeof v === 'string') {
+            questFlags[k] = v;
+          }
+        }
+      }
       return {
         day: typeof parsed.day === 'number' && parsed.day >= 1 ? Math.floor(parsed.day) : defaults.day,
-        timeOfDay: TIME_ORDER.includes(parsed.timeOfDay as TimeOfDay)
-          ? (parsed.timeOfDay as TimeOfDay)
-          : defaults.timeOfDay,
+        timeOfDay: deriveTimeOfDay(minuteOfDay),
+        minuteOfDay,
         money: typeof parsed.money === 'number' && parsed.money >= 0 ? Math.floor(parsed.money) : defaults.money,
         stamina:
           typeof parsed.stamina === 'number'
@@ -160,6 +225,7 @@ export class GameStateManager {
           ? [...new Set(parsed.completedActivities)]
           : defaults.completedActivities,
         wearingAdatPreview: Boolean(parsed.wearingAdatPreview),
+        questFlags,
       };
     } catch {
       return defaults;
@@ -172,6 +238,35 @@ export class GameStateManager {
 
   get timeOfDay(): TimeOfDay {
     return this.data.timeOfDay;
+  }
+
+  get minuteOfDay(): number {
+    return this.data.minuteOfDay;
+  }
+
+  get questFlags(): Readonly<Record<string, QuestFlagValue>> {
+    return this.data.questFlags;
+  }
+
+  getFormattedClock(stepMinutes = HUD_CLOCK_STEP_MINUTES): string {
+    return formatGameClock(this.data.minuteOfDay, stepMinutes);
+  }
+
+  getQuestFlag(key: string): QuestFlagValue | undefined {
+    return this.data.questFlags[key];
+  }
+
+  setQuestFlag(key: string, value: QuestFlagValue | undefined): void {
+    if (!key) return;
+    if (value === undefined) {
+      if (!(key in this.data.questFlags)) return;
+      delete this.data.questFlags[key];
+    } else {
+      if (this.data.questFlags[key] === value) return;
+      this.data.questFlags[key] = value;
+    }
+    this.save();
+    this.emit();
   }
 
   get money(): number {
@@ -225,6 +320,7 @@ export class GameStateManager {
       highScores: { ...this.data.highScores },
       inventory: { ...this.data.inventory },
       completedActivities: [...this.data.completedActivities],
+      questFlags: { ...this.data.questFlags },
     };
   }
 
@@ -254,6 +350,7 @@ export class GameStateManager {
     this.data = createDefaultSaveData();
     this._location = 'Nagari Minang';
     this._hotbarSlot = 0;
+    this.clockAccumMs = 0;
     this.save();
     this.emit();
   }
@@ -271,14 +368,117 @@ export class GameStateManager {
     this.emit();
   }
 
+  /**
+   * @deprecated Fallback note: Mode lama berbasis lompatan 1 fase penuh per aktivitas.
+   * Disimpan untuk kompatibilitas atau rollback ke sistem waktu non-realtime
+   * (lihat docs/time_system_migration_note.md).
+   */
   advanceTimeOfDay(): TimeOfDay {
     const idx = TIME_ORDER.indexOf(this.data.timeOfDay);
     if (idx < TIME_ORDER.length - 1) {
-      this.data.timeOfDay = TIME_ORDER[idx + 1];
+      const next = TIME_ORDER[idx + 1];
+      this.data.timeOfDay = next;
+      this.data.minuteOfDay = defaultMinuteForTimeOfDay(next);
+      this.clockAccumMs = 0;
       this.save();
       this.emit();
     }
     return this.data.timeOfDay;
+  }
+
+  tickClock(deltaMs: number, capMinute = DAY_END_MINUTE): ClockTickResult {
+    const prevTod = this.data.timeOfDay;
+    if (deltaMs <= 0 || this.data.minuteOfDay >= capMinute) {
+      return {
+        minuteChanged: false,
+        phaseChanged: false,
+        hitMidnight: this.data.minuteOfDay >= DAY_END_MINUTE,
+        previousTimeOfDay: prevTod,
+        timeOfDay: prevTod,
+      };
+    }
+
+    this.clockAccumMs += deltaMs;
+    const wholeMinutes = Math.floor(this.clockAccumMs / REAL_MS_PER_GAME_MINUTE);
+    if (wholeMinutes <= 0) {
+      return {
+        minuteChanged: false,
+        phaseChanged: false,
+        hitMidnight: false,
+        previousTimeOfDay: prevTod,
+        timeOfDay: prevTod,
+      };
+    }
+
+    this.clockAccumMs -= wholeMinutes * REAL_MS_PER_GAME_MINUTE;
+    return this.applyMinuteDelta(wholeMinutes, capMinute);
+  }
+
+  advanceMinutes(minutes: number, capMinute = DAY_END_MINUTE): ClockTickResult {
+    const prevTod = this.data.timeOfDay;
+    const wholeMinutes = Math.max(0, Math.floor(minutes));
+    if (wholeMinutes <= 0 || this.data.minuteOfDay >= capMinute) {
+      return {
+        minuteChanged: false,
+        phaseChanged: false,
+        hitMidnight: this.data.minuteOfDay >= DAY_END_MINUTE,
+        previousTimeOfDay: prevTod,
+        timeOfDay: prevTod,
+      };
+    }
+    return this.applyMinuteDelta(wholeMinutes, capMinute);
+  }
+
+  private applyMinuteDelta(wholeMinutes: number, capMinute: number): ClockTickResult {
+    const prevMinute = this.data.minuteOfDay;
+    const prevTod = this.data.timeOfDay;
+    const prevDisplay = formatGameClock(prevMinute);
+
+    const effectiveCap = Math.max(DAY_START_MINUTE, Math.min(DAY_END_MINUTE, Math.floor(capMinute)));
+    const nextMinute = Math.min(effectiveCap, prevMinute + wholeMinutes);
+    if (nextMinute === prevMinute) {
+      return {
+        minuteChanged: false,
+        phaseChanged: false,
+        hitMidnight: nextMinute >= DAY_END_MINUTE,
+        previousTimeOfDay: prevTod,
+        timeOfDay: prevTod,
+      };
+    }
+
+    this.data.minuteOfDay = nextMinute;
+    const nextTod = deriveTimeOfDay(nextMinute);
+    this.data.timeOfDay = nextTod;
+
+    const phaseChanged = nextTod !== prevTod;
+    const displayChanged = formatGameClock(nextMinute) !== prevDisplay;
+    const hitMidnight = nextMinute >= DAY_END_MINUTE;
+
+    if (displayChanged || phaseChanged || hitMidnight) {
+      this.save();
+      this.emit();
+    }
+
+    return {
+      minuteChanged: true,
+      phaseChanged,
+      hitMidnight,
+      previousTimeOfDay: prevTod,
+      timeOfDay: nextTod,
+    };
+  }
+
+  setMinuteOfDay(minute: number): void {
+    const clamped = Math.max(DAY_START_MINUTE, Math.min(DAY_END_MINUTE, Math.floor(minute)));
+    const prevMinute = this.data.minuteOfDay;
+    const prevTod = this.data.timeOfDay;
+    this.data.minuteOfDay = clamped;
+    this.data.timeOfDay = deriveTimeOfDay(clamped);
+    this.clockAccumMs = 0;
+    if (prevMinute !== clamped || prevTod !== this.data.timeOfDay) {
+      this.save();
+      this.emit();
+    }
   }
 
   advancePaddyGrowth(): PaddyState {
@@ -300,10 +500,12 @@ export class GameStateManager {
     return this.data.paddyState;
   }
 
-  sleepAtSurau(): void {
+  sleepAtSurau(wakeStamina = 100): void {
     this.data.day += 1;
+    this.data.minuteOfDay = DAY_START_MINUTE;
     this.data.timeOfDay = 'PAGI';
-    this.data.stamina = 100;
+    this.clockAccumMs = 0;
+    this.data.stamina = Math.max(0, Math.min(100, Math.round(wakeStamina)));
     if (this.data.paddyState === 'WATERED') {
       this.data.paddyState = 'GROWING';
       this.data.paddyGrowthDay = 1;
