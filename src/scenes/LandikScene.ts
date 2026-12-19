@@ -80,6 +80,7 @@ export class LandikScene extends Phaser.Scene {
     this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
+    audioEngine.startBgm('angin');
     this.game.events.emit('ui:set-hud-visible', false);
 
     this.drawSunsetBackdrop();
@@ -88,6 +89,10 @@ export class LandikScene extends Phaser.Scene {
     this.createHud();
     this.initAtmosphere();
     this.bindInputs();
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setBgmRate(1);
+    });
   }
 
   private resetState(): void {
@@ -516,6 +521,8 @@ export class LandikScene extends Phaser.Scene {
     } else {
       this.gustBanner.setScale(1);
     }
+    // Wind BGM swells slightly during a gust so the audio matches the hazard.
+    audioEngine.setBgmRate(this.gustPhase === 'ACTIVE' ? 1.16 : 1);
 
     const pulling = this.isPulling();
     const gustMult = this.gustPhase === 'ACTIVE' ? 2.0 : 1.0;
@@ -776,6 +783,7 @@ export class LandikScene extends Phaser.Scene {
     this.spaceDown = false;
     this.pointerDown = false;
 
+    audioEngine.setBgmRate(1);
     audioEngine.sfxSnap();
     this.cameras.main.shake(180, 0.006);
 
@@ -864,6 +872,7 @@ export class LandikScene extends Phaser.Scene {
       : 'Benang layangan putus saat Malandik. Coba lagi nanti!';
 
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'landik',
@@ -876,6 +885,7 @@ export class LandikScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();

@@ -7,12 +7,14 @@ export const BGM_TRACKS = {
   silek: 'assets/audio/bgm/soundSIlat.mp3',
   pacu: 'assets/audio/bgm/soundPacuJawi.mp3',
   tari: 'assets/audio/bgm/tariGelombang.mp3',
+  angin: 'assets/audio/bgm/suaroAngin.mp3',
 } as const;
 const BGM_TRACK_VOLUME: Record<keyof typeof BGM_TRACKS, number> = {
   nagari: 0.38,
   silek: 0.38,
   pacu: 0.38,
   tari: 0.5,
+  angin: 0.42,
 };
 // Only the looping ambient tracks loop; the rhythm-game track plays once
 // and is stopped when the chart ends.
@@ -21,6 +23,7 @@ const BGM_TRACK_LOOP: Record<keyof typeof BGM_TRACKS, boolean> = {
   silek: true,
   pacu: true,
   tari: false,
+  angin: true,
 };
 
 // One-shot sound effects loaded from mp3 (pooled so rapid taps overlap cleanly)
@@ -254,6 +257,19 @@ export class AudioEngine {
     const audio = this.bgmAudio;
     if (!audio || this.bgmAudioFailed) return false;
     return !audio.paused && !audio.ended;
+  }
+
+  /**
+   * Adjust playback speed of the looping BGM (e.g. wind track rising during a
+   * gust). Values near 1 keep the pitch natural.
+   */
+  setBgmRate(rate: number): void {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return;
+    const clamped = Math.min(2, Math.max(0.5, rate));
+    if (audio.playbackRate !== clamped) {
+      audio.playbackRate = clamped;
+    }
   }
 
   private tryPlayTrack(): void {
