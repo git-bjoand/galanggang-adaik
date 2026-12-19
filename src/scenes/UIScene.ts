@@ -111,6 +111,8 @@ export class UIScene extends Phaser.Scene {
   private dialogRightPortrait!: Phaser.GameObjects.Image;
   private dialogSpeakerText!: Phaser.GameObjects.Text;
   private dialogBodyText!: Phaser.GameObjects.Text;
+  private dialogCancelLabel!: Phaser.GameObjects.Text;
+  private dialogCancelBtn!: Phaser.GameObjects.Container;
   private dialogConfirmLabel!: Phaser.GameObjects.Text;
   private dialogConfirmBtn!: Phaser.GameObjects.Container;
   private dialogProgressText!: Phaser.GameObjects.Text;
@@ -543,9 +545,9 @@ export class UIScene extends Phaser.Scene {
       .setVisible(false);
 
     const cancelBtn = this.makeButton(
-      362,
+      354,
       329,
-      68,
+      76,
       15,
       '[ESC] Tutup',
       0x42251c,
@@ -554,6 +556,8 @@ export class UIScene extends Phaser.Scene {
       },
       '7px'
     );
+    this.dialogCancelBtn = cancelBtn.container;
+    this.dialogCancelLabel = cancelBtn.label;
 
     const confirmBtn = this.makeButton(
       434,
@@ -747,6 +751,10 @@ export class UIScene extends Phaser.Scene {
 
       // Dialog shortcuts take highest priority
       if (this.currentDialog) {
+        if (ev.repeat) {
+          ev.preventDefault();
+          return;
+        }
         if (key === 'Escape') {
           ev.preventDefault();
           this.closeDialog(false);
@@ -904,8 +912,12 @@ export class UIScene extends Phaser.Scene {
   }
 
   private syncModalRegistry(): void {
+    const prevOpen = Boolean(this.registry.get('uiModalOpen'));
     const open = this.isModalOpen();
     this.registry.set('uiModalOpen', open);
+    if (prevOpen && !open) {
+      this.registry.set('uiModalClosedAt', Date.now());
+    }
     if (this.hotbarContainer) {
       this.hotbarContainer.setVisible(this.currentDialog === null);
     }
@@ -1017,13 +1029,19 @@ export class UIScene extends Phaser.Scene {
     }
 
     if (isLast && payload.onConfirm) {
+      this.dialogCancelBtn.setPosition(354, 329);
+      this.dialogCancelLabel.setText('[ESC] Tutup');
       this.dialogConfirmBtn.setVisible(true);
       this.dialogConfirmLabel.setText(`[E] ${payload.confirmLabel ?? 'Lanjut'}`);
     } else if (!isLast) {
+      this.dialogCancelBtn.setPosition(354, 329);
+      this.dialogCancelLabel.setText('[ESC] Tutup');
       this.dialogConfirmBtn.setVisible(true);
       this.dialogConfirmLabel.setText('[E] Lanjut');
     } else {
       this.dialogConfirmBtn.setVisible(false);
+      this.dialogCancelBtn.setPosition(428, 329);
+      this.dialogCancelLabel.setText('[Space] Tutup');
     }
 
     const npcId = payload.npcId ?? resolveCharacterIdFromSpeaker(payload.speaker);

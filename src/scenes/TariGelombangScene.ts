@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
 import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
+import { renderMinigameResultCard } from '../ui/MinigameResultCard';
 
 interface BeatmapNote {
   timeMs: number;
@@ -1033,66 +1034,27 @@ export class TariGelombangScene extends Phaser.Scene {
   }
 
   private showResultOverlay(won: boolean, accuracy: number): void {
-    const container = this.add.container(0, 0).setDepth(50);
-    const dimmer = this.add.rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0x0b0705, 0.78);
-    container.add(dimmer);
-
-    const card = this.add
-      .rectangle(VIEW_W / 2, VIEW_H / 2, 380, 232, 0x22140d, 0.98)
-      .setStrokeStyle(3, won ? 0xf5c84c : 0xe05a4f);
-    container.add(card);
-
-    const title = this.add
-      .text(VIEW_W / 2, 92, won ? 'TARI GELOMBANG BERHASIL!' : 'KURANG KOMPAK!', {
-        fontFamily: 'monospace',
-        fontSize: '18px',
-        fontStyle: 'bold',
-        color: won ? '#ffe066' : '#ff7b72',
-      })
-      .setOrigin(0.5);
-    container.add(title);
-
-    const lines = [
-      `Skor Akhir   : ${this.score}`,
-      `Akurasi      : ${accuracy}% (Target >= 65%)`,
-      `Combo Maks   : ${this.maxCombo}`,
-      `Perfect/Good/Miss : ${this.perfectCount} / ${this.goodCount} / ${this.missCount}`,
-      won ? 'Hadiah       : +Rp 1.500 & Rekor Tercatat!' : 'Tips         : Ikuti irama lagu Tari Gelombang!',
-    ];
-
-    const body = this.add
-      .text(VIEW_W / 2, 174, lines.join('\n'), {
-        fontFamily: 'monospace',
-        fontSize: '12px',
-        color: '#f7ecd2',
-        align: 'center',
-        lineSpacing: 6,
-      })
-      .setOrigin(0.5);
-    container.add(body);
-
-    const promptText = won
-      ? '[E / Space] Kembali ke Nagari'
-      : '[R] Coba Lagi   •   [E / Space] Kembali ke Nagari';
-    const prompt = this.add
-      .text(VIEW_W / 2, 268, promptText, {
-        fontFamily: 'monospace',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-      })
-      .setOrigin(0.5);
-    container.add(prompt);
-
-    this.tweens.add({
-      targets: prompt,
-      alpha: 0.45,
-      duration: 550,
-      yoyo: true,
-      repeat: -1,
+    this.resultContainer = renderMinigameResultCard(this, {
+      won,
+      title: won ? 'TARI GELOMBANG BERHASIL!' : 'KURANG KOMPAK!',
+      rows: [
+        { label: 'Skor Akhir', value: `${this.score}` },
+        { label: 'Akurasi', value: `${accuracy}% (Target >= 65%)` },
+        { label: 'Combo Maks', value: `${this.maxCombo}` },
+        {
+          label: 'Perfect/Good/Miss',
+          value: `${this.perfectCount} / ${this.goodCount} / ${this.missCount}`,
+        },
+        won
+          ? { label: 'Hadiah', value: '+Rp 1.500 & Rekor Tercatat!' }
+          : { label: 'Tips', value: 'Ikuti irama lagu Tari Gelombang!' },
+      ],
+      promptText: won
+        ? '[E / Space] Kembali ke Nagari'
+        : '[R] Coba Lagi   •   [E / Space] Kembali ke Nagari',
+      viewWidth: VIEW_W,
+      viewHeight: VIEW_H,
     });
-
-    this.resultContainer = container;
     void this.resultContainer;
   }
 

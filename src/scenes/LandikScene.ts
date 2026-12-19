@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
 import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
+import { renderMinigameResultCard } from '../ui/MinigameResultCard';
 
 interface Cloud {
   x: number;
@@ -803,65 +804,22 @@ export class LandikScene extends Phaser.Scene {
   }
 
   private showResultOverlay(won: boolean): void {
-    const container = this.add.container(0, 0).setDepth(50);
-    container.add(this.add.rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0x0b0705, 0.78));
-
-    container.add(
-      this.add
-        .rectangle(VIEW_W / 2, VIEW_H / 2, 376, 224, 0x22140d, 0.98)
-        .setStrokeStyle(3, won ? 0xf5c84c : 0xe05a4f)
-    );
-
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 98, won ? 'LANDIK! BENANG LAWAN PUTUS!' : 'BENANGMU PUTUS!', {
-          fontFamily: 'monospace',
-          fontSize: '18px',
-          fontStyle: 'bold',
-          color: won ? '#ffe066' : '#ff7b72',
-        })
-        .setOrigin(0.5)
-    );
-
-    const lines = [
-      `Durasi Adu   : ${this.elapsedSec.toFixed(1)} detik`,
-      `Benang Lawan : ${Math.round(this.enemyHp)}%`,
-      `Teganganmu   : ${Math.round(this.tension)}%`,
-      won
-        ? 'Hadiah       : +Rp 1.500 & Kemenangan Landik!'
-        : 'Tips         : ULUR segera saat ANGIN KENCANG!',
-    ];
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 176, lines.join('\n'), {
-          fontFamily: 'monospace',
-          fontSize: '12px',
-          color: '#f7ecd2',
-          align: 'center',
-          lineSpacing: 7,
-        })
-        .setOrigin(0.5)
-    );
-
-    const promptText = won
-      ? '[E / Space] Kembali ke Nagari'
-      : '[R] Adu Lagi   •   [E / Space] Kembali ke Nagari';
-    const prompt = this.add
-      .text(VIEW_W / 2, 260, promptText, {
-        fontFamily: 'monospace',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-      })
-      .setOrigin(0.5);
-    container.add(prompt);
-
-    this.tweens.add({
-      targets: prompt,
-      alpha: 0.45,
-      duration: 550,
-      yoyo: true,
-      repeat: -1,
+    renderMinigameResultCard(this, {
+      won,
+      title: won ? 'LANDIK! BENANG LAWAN PUTUS!' : 'BENANGMU PUTUS!',
+      rows: [
+        { label: 'Durasi Adu', value: `${this.elapsedSec.toFixed(1)} detik` },
+        { label: 'Benang Lawan', value: `${Math.round(this.enemyHp)}%` },
+        { label: 'Teganganmu', value: `${Math.round(this.tension)}%` },
+        won
+          ? { label: 'Hadiah', value: '+Rp 1.500 & Kemenangan Landik!' }
+          : { label: 'Tips', value: 'ULUR segera saat ANGIN KENCANG!' },
+      ],
+      promptText: won
+        ? '[E / Space] Kembali ke Nagari'
+        : '[R] Adu Lagi   •   [E / Space] Kembali ke Nagari',
+      viewWidth: VIEW_W,
+      viewHeight: VIEW_H,
     });
   }
 

@@ -1214,7 +1214,12 @@ export class OutdoorScene extends Phaser.Scene {
   }
 
   private isInputBlocked(): boolean {
-    return this.transitioning || Boolean(this.registry.get('uiModalOpen'));
+    const closedAt = Number(this.registry.get('uiModalClosedAt') ?? 0);
+    return (
+      this.transitioning ||
+      Boolean(this.registry.get('uiModalOpen')) ||
+      Date.now() - closedAt < 180
+    );
   }
 
   update(time: number, delta: number): void {
@@ -1238,6 +1243,8 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     if (this.isInputBlocked()) {
+      Phaser.Input.Keyboard.JustDown(this.keyE);
+      Phaser.Input.Keyboard.JustDown(this.keySpace);
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);

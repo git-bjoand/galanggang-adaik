@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { audioEngine } from '../audio/AudioEngine';
 import { gameState } from '../state/GameState';
 import { getActivityDurationMinutes, getEffectiveClockCap } from '../data/timeRules';
+import { renderMinigameResultCard } from '../ui/MinigameResultCard';
 
 interface Racer {
   id: 'player' | 'npc1' | 'npc2';
@@ -711,67 +712,24 @@ export class PacuKabauScene extends Phaser.Scene {
   }
 
   private showResultOverlay(won: boolean, timeSec: number): void {
-    const container = this.add.container(0, 0).setDepth(50);
-    container.add(this.add.rectangle(VIEW_W / 2, VIEW_H / 2, VIEW_W, VIEW_H, 0x0b0705, 0.78));
-
-    container.add(
-      this.add
-        .rectangle(VIEW_W / 2, VIEW_H / 2, 376, 224, 0x22140d, 0.98)
-        .setStrokeStyle(3, won ? 0xf5c84c : 0xe05a4f)
-    );
-
     const headline = won
       ? 'JUARA 1 PACU KABAU!'
       : `FINISH POSISI KE-${this.playerPlacement}`;
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 96, headline, {
-          fontFamily: 'monospace',
-          fontSize: '19px',
-          fontStyle: 'bold',
-          color: won ? '#ffe066' : '#ff9966',
-        })
-        .setOrigin(0.5)
-    );
-
-    const lines = [
-      `Posisi Akhir : #${this.playerPlacement} dari 3`,
-      `Catatan Waktu: ${timeSec.toFixed(2)} detik`,
-      won
-        ? 'Hadiah       : +Rp 2.000 & Rekor Waktu!'
-        : 'Tips         : Spam Klik Kiri / Space lebih cepat!',
-    ];
-    container.add(
-      this.add
-        .text(VIEW_W / 2, 174, lines.join('\n'), {
-          fontFamily: 'monospace',
-          fontSize: '12px',
-          color: '#f7ecd2',
-          align: 'center',
-          lineSpacing: 8,
-        })
-        .setOrigin(0.5)
-    );
-
-    const promptText = won
-      ? '[E / Space] Kembali ke Nagari'
-      : '[R] Balap Lagi   •   [E / Space] Kembali ke Nagari';
-    const prompt = this.add
-      .text(VIEW_W / 2, 260, promptText, {
-        fontFamily: 'monospace',
-        fontSize: '12px',
-        fontStyle: 'bold',
-        color: '#ffe066',
-      })
-      .setOrigin(0.5);
-    container.add(prompt);
-
-    this.tweens.add({
-      targets: prompt,
-      alpha: 0.45,
-      duration: 550,
-      yoyo: true,
-      repeat: -1,
+    renderMinigameResultCard(this, {
+      won,
+      title: headline,
+      rows: [
+        { label: 'Posisi Akhir', value: `#${this.playerPlacement} dari 3` },
+        { label: 'Catatan Waktu', value: `${timeSec.toFixed(2)} detik` },
+        won
+          ? { label: 'Hadiah', value: '+Rp 2.000 & Rekor Waktu!' }
+          : { label: 'Tips', value: 'Spam Klik Kiri / Space lebih cepat!' },
+      ],
+      promptText: won
+        ? '[E / Space] Kembali ke Nagari'
+        : '[R] Balap Lagi   •   [E / Space] Kembali ke Nagari',
+      viewWidth: VIEW_W,
+      viewHeight: VIEW_H,
     });
   }
 

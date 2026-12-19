@@ -400,12 +400,19 @@ export class SurauScene extends Phaser.Scene {
   }
 
   private isInputBlocked(): boolean {
-    return this.busy || Boolean(this.registry.get('uiModalOpen'));
+    const closedAt = Number(this.registry.get('uiModalClosedAt') ?? 0);
+    return (
+      this.busy ||
+      Boolean(this.registry.get('uiModalOpen')) ||
+      Date.now() - closedAt < 180
+    );
   }
 
   update(_time: number, delta: number): void {
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     if (this.isInputBlocked()) {
+      Phaser.Input.Keyboard.JustDown(this.keyE);
+      Phaser.Input.Keyboard.JustDown(this.keySpace);
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
