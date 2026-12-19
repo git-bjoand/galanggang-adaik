@@ -51,6 +51,9 @@ export class PreloadScene extends Phaser.Scene {
     });
 
     this.load.image('outdoor-map', 'assets/outdoor-map.png');
+    this.load.image('interior-rumah-gadang', 'assets/maps/interior-rumah-gadang.jpg');
+    this.load.image('interior-surau', 'assets/maps/interior-surau.png');
+    this.load.image('interior-lapau', 'assets/maps/interior-lapau.png');
     this.load.image('dialog-rizal-neutral', 'assets/dialog/rizal/neutral.png');
     for (const id of CHARACTER_IDS) {
       this.load.spritesheet(id, `assets/characters/${id}-sheet.png`, {
@@ -77,6 +80,14 @@ export class PreloadScene extends Phaser.Scene {
     this.load.spritesheet('waterfall', 'assets/anim/waterfall.png', {
       frameWidth: 44,
       frameHeight: 56,
+    });
+    this.load.spritesheet('tari-rizal-sheet', 'assets/tari/tari-rizal-sheet.png', {
+      frameWidth: 64,
+      frameHeight: 64,
+    });
+    this.load.spritesheet('tari-penari-sheet', 'assets/tari/tari-penari-sheet.png', {
+      frameWidth: 64,
+      frameHeight: 64,
     });
     this.load.image('occluder-flagpole', 'assets/occluders/occluder-flagpole.png');
     this.load.image('occluder-cart', 'assets/occluders/occluder-cart.png');

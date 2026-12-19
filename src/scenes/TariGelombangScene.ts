@@ -27,9 +27,46 @@ interface ActiveNote {
 
 type LaneIndex = 0 | 1 | 2 | 3;
 type PoseType = 'IDLE' | 'LEFT' | 'DOWN' | 'UP' | 'RIGHT' | 'MISS';
+type HitQuality = 'PERFECT' | 'GOOD' | 'NONE';
 
 const VIEW_W = 640;
 const VIEW_H = 360;
+
+// Dedicated 64x64 6-frame Tari Gelombang spritesheet frame indices:
+// tari-rizal-sheet : 0=IDLE, 1=LEFT, 2=DOWN, 3=UP, 4=RIGHT, 5=MISS (stumble)
+// tari-penari-sheet: 0=IDLE, 1=LEFT, 2=DOWN, 3=UP, 4=RIGHT, 5=CELEBRATE
+const TARI_RIZAL_KEY = 'tari-rizal-sheet';
+const TARI_PENARI_KEY = 'tari-penari-sheet';
+
+const TARI_POSE_FRAME: Record<PoseType, number> = {
+  IDLE: 0,
+  LEFT: 1,
+  DOWN: 2,
+  UP: 3,
+  RIGHT: 4,
+  MISS: 5,
+};
+
+const PENARI_CELEBRATE_FRAME = 5;
+
+const DANCER_LAYOUT = {
+  uniRahmi: { x: 96, y: 298, scale: 1.48 },
+  rizal: { x: 196, y: 314, scale: 1.62 },
+  nisa: { x: 296, y: 298, scale: 1.48 },
+} as const;
+
+const RAHMI_MISS_QUIPS = [
+  'Fokus, Ijal!',
+  'Jaga irama!',
+  'Langkahnya!',
+  'Ayo, ulang!',
+] as const;
+
+const RAHMI_CHEER_QUIPS = [
+  'Rancak, Ijal!',
+  'Kompak!',
+  'Mantap geraknyo!',
+] as const;
 
 const LANE_X = [428, 480, 532, 584] as const;
 const RECEPTOR_Y = 68;
@@ -106,9 +143,17 @@ export class TariGelombangScene extends Phaser.Scene {
   private playerSprite?: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle;
   private companionSprites: Array<Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle> = [];
   private dancerPoseGraphics!: Phaser.GameObjects.Graphics;
+  private stageGlowGraphics!: Phaser.GameObjects.Graphics;
+  private rahmiReactionText!: Phaser.GameObjects.Text;
+  private rahmiMissIndex = 0;
+  private rahmiCheerIndex = 0;
+  private usingTariRizalSheet = false;
+  private usingTariPenariSheet = false;
   private currentPose: PoseType = 'IDLE';
+  private lastHitQuality: HitQuality = 'NONE';
   private poseTimerMs = 0;
   private wobbleTimerMs = 0;
+  private celebrationTimerMs = 0;
   private beatPulse = 0;
 
   private resultContainer?: Phaser.GameObjects.Container;
@@ -173,9 +218,15 @@ export class TariGelombangScene extends Phaser.Scene {
     this.resultWon = false;
 
     this.currentPose = 'IDLE';
+    this.lastHitQuality = 'NONE';
     this.poseTimerMs = 0;
     this.wobbleTimerMs = 0;
+    this.celebrationTimerMs = 0;
     this.beatPulse = 0;
+    this.rahmiMissIndex = 0;
+    this.rahmiCheerIndex = 0;
+    this.usingTariRizalSheet = false;
+    this.usingTariPenariSheet = false;
   }
 
   private drawStageBackground(): void {
@@ -294,51 +345,116 @@ export class TariGelombangScene extends Phaser.Scene {
   }
 
   private createDancers(): void {
-    // Stage shadows under dancers
-    const shadowG = this.add.graphics();
-    shadowG.fillStyle(0x140a06, 0.55);
-    shadowG.fillEllipse(96, 298, 48, 14);
-    shadowG.fillEllipse(196, 308, 60, 16);
-    shadowG.fillEllipse(296, 298, 48, 14);
+    // Dynamic stage lantern/spotlight glow & combo floor aura under dancers
+    this.stageGlowGraphics = this.add.graphics().setDepth(4);
 
-    // Companion dancers (left: Uni Rahmi, right: Nisa)
-    const companionPositions = [
-      { x: 96, y: 264, key: 'uni_rahmi' },
-      { x: 296, y: 264, key: 'nisa' },
+    // Stage shadows grounded cleanly on the songket carpet
+    const shadowG = this.add.graphics().setDepth(5);
+    shadowG.fillStyle(0x140a06, 0.58);
+    shadowG.fillEllipse(DANCER_LAYOUT.uniRahmi.x, DANCER_LAYOUT.uniRahmi.y + 1, 52, 13);
+    shadowG.fillEllipse(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y + 1, 62, 15);
+    shadowG.fillEllipse(DANCER_LAYOUT.nisa.x, DANCER_LAYOUT.nisa.y + 1, 52, 13);
+
+    this.usingTariPenariSheet = this.textures.exists(TARI_PENARI_KEY);
+    this.usingTariRizalSheet = this.textures.exists(TARI_RIZAL_KEY);
+
+    // Flanking Tari Gelombang dancers in traditional formation:
+    // Left: Uni Rahmi (coach), Right: Nisa (partner)
+    const companionSpecs = [
+      { ...DANCER_LAYOUT.uniRahmi, fallbackKey: 'uni_rahmi', label: 'Uni Rahmi' },
+      { ...DANCER_LAYOUT.nisa, fallbackKey: 'nisa', label: 'Nisa' },
     ];
-    for (const pos of companionPositions) {
-      if (this.textures.exists(pos.key)) {
-        const sp = this.add.sprite(pos.x, pos.y, pos.key, 24).setScale(2.15).setOrigin(0.5, 0.72);
-        if (this.anims.exists(`${pos.key}-idle`)) {
-          sp.anims.play(`${pos.key}-idle`, true);
+
+    for (const spec of companionSpecs) {
+      if (this.usingTariPenariSheet) {
+        const sp = this.add
+          .sprite(spec.x, spec.y, TARI_PENARI_KEY, TARI_POSE_FRAME.IDLE)
+          .setScale(spec.scale)
+          .setOrigin(0.5, 0.96)
+          .setDepth(8);
+        this.companionSprites.push(sp);
+      } else if (this.textures.exists(spec.fallbackKey)) {
+        const sp = this.add
+          .sprite(spec.x, spec.y - 28, spec.fallbackKey, 24)
+          .setScale(2.15)
+          .setOrigin(0.5, 0.72)
+          .setDepth(8);
+        if (this.anims.exists(`${spec.fallbackKey}-idle`)) {
+          sp.anims.play(`${spec.fallbackKey}-idle`, true);
         }
         this.companionSprites.push(sp);
       } else {
-        const rect = this.add.rectangle(pos.x, pos.y, 28, 46, 0xd9a441);
+        const rect = this.add.rectangle(spec.x, spec.y - 30, 28, 46, 0xd9a441).setDepth(8);
         this.companionSprites.push(rect);
       }
+
+      // Subtle dancer role label along carpet edge
+      this.add
+        .text(spec.x, spec.y + 12, spec.label, {
+          fontFamily: 'monospace',
+          fontSize: '8px',
+          color: '#f0d8a8',
+          stroke: '#1c0f09',
+          strokeThickness: 2,
+        })
+        .setOrigin(0.5)
+        .setDepth(9);
     }
 
-    // Center dancer: Player (Rizal) facing camera
-    if (this.textures.exists('rizal')) {
-      this.playerSprite = this.add.sprite(196, 272, 'rizal', 0).setScale(2.35).setOrigin(0.5, 0.75);
+    // Center-stage lead dancer: Rizal in traditional Baju Taluak Balango + Deta + Galembong
+    if (this.usingTariRizalSheet) {
+      this.playerSprite = this.add
+        .sprite(
+          DANCER_LAYOUT.rizal.x,
+          DANCER_LAYOUT.rizal.y,
+          TARI_RIZAL_KEY,
+          TARI_POSE_FRAME.IDLE
+        )
+        .setScale(DANCER_LAYOUT.rizal.scale)
+        .setOrigin(0.5, 0.96)
+        .setDepth(10);
+    } else if (this.textures.exists('rizal')) {
+      this.playerSprite = this.add
+        .sprite(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y - 36, 'rizal', 0)
+        .setScale(2.35)
+        .setOrigin(0.5, 0.75)
+        .setDepth(10);
     } else {
-      this.playerSprite = this.add.rectangle(196, 272, 32, 52, 0xf5c84c);
+      this.playerSprite = this.add
+        .rectangle(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y - 36, 32, 52, 0xf5c84c)
+        .setDepth(10);
     }
 
     // Dynamic Tari Gelombang pose ribbons/scarves & Silek wave accents
     this.dancerPoseGraphics = this.add.graphics().setDepth(15);
 
-    this.poseText = this.add
-      .text(196, 326, 'SIAP MENARI', {
+    // Uni Rahmi coaching reaction callout above her Suntiang headdress
+    this.rahmiReactionText = this.add
+      .text(DANCER_LAYOUT.uniRahmi.x, 186, '', {
         fontFamily: 'monospace',
-        fontSize: '12px',
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: '#ffe082',
+        backgroundColor: '#24120bcc',
+        padding: { x: 4, y: 2 },
+        stroke: '#120805',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setAlpha(0)
+      .setDepth(24);
+
+    this.poseText = this.add
+      .text(DANCER_LAYOUT.rizal.x, 330, 'SIAP MENARI', {
+        fontFamily: 'monospace',
+        fontSize: '11px',
         fontStyle: 'bold',
         color: '#f5c84c',
         stroke: '#1e100a',
         strokeThickness: 3,
       })
-      .setOrigin(0.5);
+      .setOrigin(0.5)
+      .setDepth(16);
   }
 
   private createHighwayAndReceptors(): void {
@@ -580,7 +696,6 @@ export class TariGelombangScene extends Phaser.Scene {
       2: 'UP',
       3: 'RIGHT',
     };
-    this.triggerDancerPose(poseMap[lane], POSE_LABELS[lane]);
 
     // Find closest unhit/unmissed note in this lane
     let bestNote: ActiveNote | null = null;
@@ -596,6 +711,7 @@ export class TariGelombangScene extends Phaser.Scene {
     }
 
     if (!bestNote || bestAbsDiff > MISS_PRESS_MS) {
+      this.triggerDancerPose(poseMap[lane], POSE_LABELS[lane], 'NONE');
       return;
     }
 
@@ -609,6 +725,11 @@ export class TariGelombangScene extends Phaser.Scene {
       audioEngine.sfxRhythmHit('PERFECT');
       this.showJudgment('PERFECT! +100', '#ffe066');
       this.spawnHitBurst(LANE_X[lane], RECEPTOR_Y, 0xffe066);
+      this.triggerDancerPose(poseMap[lane], POSE_LABELS[lane], 'PERFECT');
+      this.spawnStageGoldenGlow(true);
+      if (this.combo > 0 && this.combo % 6 === 0) {
+        this.triggerCompanionCelebrate();
+      }
     } else if (bestAbsDiff <= GOOD_MS) {
       bestNote.hit = true;
       bestNote.sprite.setVisible(false);
@@ -619,6 +740,8 @@ export class TariGelombangScene extends Phaser.Scene {
       audioEngine.sfxRhythmHit('GOOD');
       this.showJudgment('GOOD +50', '#7be382');
       this.spawnHitBurst(LANE_X[lane], RECEPTOR_Y, 0x7be382);
+      this.triggerDancerPose(poseMap[lane], POSE_LABELS[lane], 'GOOD');
+      this.spawnStageGoldenGlow(false);
     } else {
       bestNote.missed = true;
       bestNote.sprite.setVisible(false);
@@ -633,23 +756,56 @@ export class TariGelombangScene extends Phaser.Scene {
     this.combo = 0;
     audioEngine.sfxRhythmHit('MISS');
     this.showJudgment('MISS', '#ff6b6b');
-    this.triggerDancerPose('MISS', 'GOYAH!');
+    this.triggerDancerPose('MISS', 'GOYAH!', 'NONE');
+    this.triggerRahmiMissReaction();
     this.wobbleTimerMs = 360;
     this.updateHudText();
   }
 
-  private triggerDancerPose(pose: PoseType, label: string): void {
+  private getDancerBasePos(which: 'rizal' | 'uniRahmi' | 'nisa'): { x: number; y: number; scale: number } {
+    if (which === 'rizal') {
+      return this.usingTariRizalSheet
+        ? DANCER_LAYOUT.rizal
+        : { x: DANCER_LAYOUT.rizal.x, y: DANCER_LAYOUT.rizal.y - 36, scale: 2.35 };
+    }
+    const spec = which === 'uniRahmi' ? DANCER_LAYOUT.uniRahmi : DANCER_LAYOUT.nisa;
+    return this.usingTariPenariSheet
+      ? spec
+      : { x: spec.x, y: spec.y - 28, scale: 2.15 };
+  }
+
+  private setDancerFrame(
+    sp: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle | undefined,
+    frame: number,
+    isTariSheet: boolean,
+    pose: PoseType
+  ): void {
+    if (!(sp instanceof Phaser.GameObjects.Sprite)) return;
+    if (isTariSheet) {
+      sp.setFrame(frame);
+    } else if (sp.texture.frameTotal >= 24) {
+      sp.anims.stop();
+      const fallbackFrame = pose === 'LEFT' ? 12 : pose === 'RIGHT' ? 18 : 0;
+      sp.setFrame(fallbackFrame);
+    }
+  }
+
+  private triggerDancerPose(pose: PoseType, label: string, hitQuality: HitQuality = 'NONE'): void {
     this.currentPose = pose;
-    this.poseTimerMs = 280;
+    this.lastHitQuality = hitQuality;
+    this.poseTimerMs = pose === 'MISS' ? 360 : 300;
     this.poseText.setText(label);
-    this.poseText.setColor(pose === 'MISS' ? '#ff6b6b' : '#f5c84c');
+    this.poseText.setColor(
+      pose === 'MISS' ? '#ff6b6b' : hitQuality === 'PERFECT' ? '#ffe066' : '#f5c84c'
+    );
+
+    const snapBoost = hitQuality === 'PERFECT' ? 1.07 : hitQuality === 'GOOD' ? 1.03 : 1.0;
 
     const applySpritePose = (
       sp: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle | undefined,
-      baseX: number,
-      baseY: number,
-      baseScale: number,
-      isPlayer: boolean
+      base: { x: number; y: number; scale: number },
+      isPlayer: boolean,
+      isTariSheet: boolean
     ) => {
       if (!sp) return;
       this.tweens.killTweensOf(sp);
@@ -657,110 +813,277 @@ export class TariGelombangScene extends Phaser.Scene {
       let dx = 0;
       let dy = 0;
       let angle = 0;
-      let sx = baseScale;
-      let sy = baseScale;
+      let sx = base.scale * snapBoost;
+      let sy = base.scale * snapBoost;
 
       switch (pose) {
         case 'LEFT':
-          dx = -10;
-          dy = -3;
-          angle = -9;
+          dx = isTariSheet ? -7 : -10;
+          dy = -2;
+          angle = isTariSheet ? -4 : -9;
           break;
         case 'RIGHT':
-          dx = 10;
-          dy = -3;
-          angle = 9;
+          dx = isTariSheet ? 7 : 10;
+          dy = -2;
+          angle = isTariSheet ? 4 : 9;
           break;
         case 'UP':
           dx = 0;
-          dy = -12;
-          sx = baseScale * 0.94;
-          sy = baseScale * 1.1;
+          dy = isTariSheet ? -9 : -12;
+          sx = base.scale * 0.96 * snapBoost;
+          sy = base.scale * 1.06 * snapBoost;
           break;
         case 'DOWN':
           dx = 0;
-          dy = 8;
-          sx = baseScale * 1.12;
-          sy = baseScale * 0.88;
+          dy = isTariSheet ? 5 : 8;
+          sx = base.scale * 1.07 * snapBoost;
+          sy = base.scale * 0.93 * snapBoost;
           break;
         case 'MISS':
           if (isPlayer) {
             dx = 6;
-            angle = 12;
+            dy = 2;
+            angle = 8;
           }
           break;
         default:
           break;
       }
 
-      if (sp instanceof Phaser.GameObjects.Sprite && sp.texture.frameTotal >= 24) {
-        // Character sheets (6x5): 0=down, 6=up, 12=left, 18=right, 24..29=idle
-        sp.anims.stop();
-        const desiredFrame =
-          pose === 'LEFT' ? 12 : pose === 'RIGHT' ? 18 : 0;
-        sp.setFrame(desiredFrame);
+      const targetFrame =
+        !isPlayer && this.celebrationTimerMs > 0
+          ? PENARI_CELEBRATE_FRAME
+          : TARI_POSE_FRAME[pose];
+      this.setDancerFrame(sp, targetFrame, isTariSheet, pose);
+
+      if (sp instanceof Phaser.GameObjects.Sprite) {
+        if (pose === 'MISS' && isPlayer) {
+          sp.setTint(0xff9e9e);
+        } else if (hitQuality === 'PERFECT') {
+          sp.setTint(0xfff4c2);
+        } else {
+          sp.clearTint();
+        }
       }
 
-      sp.setPosition(baseX + dx, baseY + dy);
+      sp.setPosition(base.x + dx, base.y + dy);
       sp.setAngle(angle);
       sp.setScale(sx, sy);
 
       this.tweens.add({
         targets: sp,
-        x: baseX,
-        y: baseY,
+        x: base.x,
+        y: base.y,
         angle: 0,
-        scaleX: baseScale,
-        scaleY: baseScale,
-        duration: 240,
+        scaleX: base.scale,
+        scaleY: base.scale,
+        duration: pose === 'MISS' ? 300 : 230,
         ease: 'Back.easeOut',
+        onComplete: () => {
+          if (sp instanceof Phaser.GameObjects.Sprite && this.poseTimerMs <= 0) {
+            sp.clearTint();
+          }
+        },
       });
     };
 
-    applySpritePose(this.playerSprite, 196, 272, 2.35, true);
+    applySpritePose(this.playerSprite, this.getDancerBasePos('rizal'), true, this.usingTariRizalSheet);
     if (pose !== 'MISS') {
-      applySpritePose(this.companionSprites[0], 96, 264, 2.15, false);
-      applySpritePose(this.companionSprites[1], 296, 264, 2.15, false);
+      applySpritePose(
+        this.companionSprites[0],
+        this.getDancerBasePos('uniRahmi'),
+        false,
+        this.usingTariPenariSheet
+      );
+      applySpritePose(
+        this.companionSprites[1],
+        this.getDancerBasePos('nisa'),
+        false,
+        this.usingTariPenariSheet
+      );
+    }
+  }
+
+  private triggerRahmiMissReaction(): void {
+    const rahmi = this.companionSprites[0];
+    const base = this.getDancerBasePos('uniRahmi');
+    const quip = RAHMI_MISS_QUIPS[this.rahmiMissIndex % RAHMI_MISS_QUIPS.length];
+    this.rahmiMissIndex += 1;
+
+    if (rahmi) {
+      this.tweens.killTweensOf(rahmi);
+      // Uni Rahmi leans slightly toward Rizal in coach-scold stance
+      this.setDancerFrame(rahmi, TARI_POSE_FRAME.DOWN, this.usingTariPenariSheet, 'DOWN');
+      if (rahmi instanceof Phaser.GameObjects.Sprite) {
+        rahmi.setTint(0xffd2b8);
+      }
+      rahmi.setPosition(base.x + 4, base.y - 2).setAngle(4);
+      this.tweens.add({
+        targets: rahmi,
+        x: base.x,
+        y: base.y,
+        angle: 0,
+        duration: 280,
+        ease: 'Quad.easeOut',
+        onComplete: () => {
+          if (rahmi instanceof Phaser.GameObjects.Sprite) {
+            rahmi.clearTint();
+          }
+        },
+      });
+    }
+
+    this.showRahmiBubble(quip, '#ff9f87');
+  }
+
+  private triggerCompanionCelebrate(): void {
+    this.celebrationTimerMs = 520;
+    const quip = RAHMI_CHEER_QUIPS[this.rahmiCheerIndex % RAHMI_CHEER_QUIPS.length];
+    this.rahmiCheerIndex += 1;
+
+    for (let i = 0; i < this.companionSprites.length; i++) {
+      const sp = this.companionSprites[i];
+      const base = this.getDancerBasePos(i === 0 ? 'uniRahmi' : 'nisa');
+      if (!sp) continue;
+      this.setDancerFrame(sp, PENARI_CELEBRATE_FRAME, this.usingTariPenariSheet, 'UP');
+      this.tweens.killTweensOf(sp);
+      sp.setPosition(base.x, base.y - 7);
+      this.tweens.add({
+        targets: sp,
+        y: base.y,
+        duration: 320,
+        ease: 'Bounce.easeOut',
+      });
+    }
+
+    this.showRahmiBubble(quip, '#ffe066');
+  }
+
+  private showRahmiBubble(text: string, color: string): void {
+    if (!this.rahmiReactionText) return;
+    this.tweens.killTweensOf(this.rahmiReactionText);
+    this.rahmiReactionText
+      .setText(text)
+      .setColor(color)
+      .setPosition(DANCER_LAYOUT.uniRahmi.x, 190)
+      .setAlpha(1)
+      .setScale(1.06);
+    this.tweens.add({
+      targets: this.rahmiReactionText,
+      y: 180,
+      scaleX: 1,
+      scaleY: 1,
+      alpha: 0,
+      delay: 320,
+      duration: 420,
+      ease: 'Quad.easeOut',
+    });
+  }
+
+  private spawnStageGoldenGlow(isPerfect: boolean): void {
+    const color = isPerfect ? 0xffe066 : 0x7be382;
+    const ring = this.add
+      .ellipse(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y - 2, 48, 12, color, isPerfect ? 0.36 : 0.22)
+      .setStrokeStyle(2, color, isPerfect ? 0.95 : 0.7)
+      .setDepth(6);
+    this.tweens.add({
+      targets: ring,
+      scaleX: isPerfect ? 1.85 : 1.45,
+      scaleY: isPerfect ? 1.75 : 1.35,
+      alpha: 0,
+      duration: isPerfect ? 320 : 240,
+      ease: 'Quad.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+
+    if (!isPerfect) return;
+
+    // Golden songket sparkles around all 3 dancers on PERFECT
+    const centers = [
+      { x: DANCER_LAYOUT.rizal.x, y: DANCER_LAYOUT.rizal.y - 46, count: 6, radius: 34 },
+      { x: DANCER_LAYOUT.uniRahmi.x, y: DANCER_LAYOUT.uniRahmi.y - 42, count: 3, radius: 24 },
+      { x: DANCER_LAYOUT.nisa.x, y: DANCER_LAYOUT.nisa.y - 42, count: 3, radius: 24 },
+    ];
+    for (const c of centers) {
+      for (let i = 0; i < c.count; i++) {
+        const ang = (Math.PI * 2 * i) / c.count + (Math.random() - 0.5) * 0.4;
+        const p = this.add.rectangle(c.x, c.y, 3, 3, i % 2 === 0 ? 0xffe066 : 0xfff7cc).setDepth(16);
+        this.tweens.add({
+          targets: p,
+          x: c.x + Math.cos(ang) * c.radius,
+          y: c.y + Math.sin(ang) * (c.radius * 0.75) - 10,
+          alpha: 0,
+          duration: 280,
+          ease: 'Quad.easeOut',
+          onComplete: () => p.destroy(),
+        });
+      }
     }
   }
 
   private drawDancerPoseEffects(): void {
+    // 1. Dynamic beat-pulsed warm lantern glow & combo carpet aura
+    const sg = this.stageGlowGraphics;
+    sg.clear();
+    const lanternAlpha = 0.08 + this.beatPulse * 0.1;
+    for (const lx of [62, 194, 326]) {
+      sg.fillStyle(0xffd36e, lanternAlpha);
+      sg.fillCircle(lx, 146, 30 + this.beatPulse * 8);
+    }
+
+    // Subtle warm spotlight under dancers; intensifies into golden songket aura at high combo
+    const comboBoost = Phaser.Math.Clamp(this.combo / 16, 0, 1);
+    const spotAlpha = 0.1 + this.beatPulse * 0.08 + comboBoost * 0.14;
+    sg.fillStyle(0xf5c84c, spotAlpha);
+    sg.fillEllipse(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y, 76 + this.beatPulse * 8, 20);
+    sg.fillEllipse(DANCER_LAYOUT.uniRahmi.x, DANCER_LAYOUT.uniRahmi.y, 60 + this.beatPulse * 6, 16);
+    sg.fillEllipse(DANCER_LAYOUT.nisa.x, DANCER_LAYOUT.nisa.y, 60 + this.beatPulse * 6, 16);
+
+    if (this.combo >= 5) {
+      sg.lineStyle(1.5, 0xffe066, 0.25 + comboBoost * 0.45);
+      sg.strokeEllipse(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y, 72 + this.beatPulse * 10, 19);
+    }
+
+    // 2. Directional Tari Gelombang golden wave arcs
     const g = this.dancerPoseGraphics;
     g.clear();
 
     if (this.poseTimerMs <= 0 || this.currentPose === 'IDLE') return;
-    const alpha = Phaser.Math.Clamp(this.poseTimerMs / 280, 0, 1);
+    const alpha = Phaser.Math.Clamp(this.poseTimerMs / 300, 0, 1);
 
-    const drawWaveForDancer = (cx: number, cy: number, radius: number) => {
+    const drawWaveForDancer = (cx: number, footY: number, radius: number) => {
+      const midY = footY - 42;
       if (this.currentPose === 'MISS') {
         g.lineStyle(2, 0xff5a5a, alpha);
-        g.strokeCircle(cx, cy - 26, radius * 0.7);
+        g.strokeCircle(cx, midY - 14, radius * 0.65);
         return;
       }
 
-      g.lineStyle(3, 0xf5c84c, alpha * 0.9);
+      const waveColor = this.lastHitQuality === 'PERFECT' ? 0xffe67a : 0xf5c84c;
+      const lineW = this.lastHitQuality === 'PERFECT' ? 3 : 2;
+      g.lineStyle(lineW, waveColor, alpha * 0.9);
       if (this.currentPose === 'LEFT') {
         g.beginPath();
-        g.arc(cx - 12, cy - 18, radius, Phaser.Math.DegToRad(120), Phaser.Math.DegToRad(245));
+        g.arc(cx - 12, midY, radius, Phaser.Math.DegToRad(120), Phaser.Math.DegToRad(245));
         g.strokePath();
       } else if (this.currentPose === 'RIGHT') {
         g.beginPath();
-        g.arc(cx + 12, cy - 18, radius, Phaser.Math.DegToRad(-65), Phaser.Math.DegToRad(60));
+        g.arc(cx + 12, midY, radius, Phaser.Math.DegToRad(-65), Phaser.Math.DegToRad(60));
         g.strokePath();
       } else if (this.currentPose === 'UP') {
         g.beginPath();
-        g.arc(cx, cy - 34, radius, Phaser.Math.DegToRad(200), Phaser.Math.DegToRad(340));
+        g.arc(cx, midY - 22, radius, Phaser.Math.DegToRad(200), Phaser.Math.DegToRad(340));
         g.strokePath();
       } else if (this.currentPose === 'DOWN') {
-        g.lineStyle(3, 0x4ea8de, alpha * 0.9);
-        g.strokeEllipse(cx, cy + 26, radius * 2.1, 14);
+        g.lineStyle(lineW, 0x4ea8de, alpha * 0.9);
+        g.strokeEllipse(cx, footY, radius * 2.2, 13);
       }
     };
 
-    drawWaveForDancer(196, 272, 28);
+    drawWaveForDancer(DANCER_LAYOUT.rizal.x, DANCER_LAYOUT.rizal.y, 28);
     if (this.currentPose !== 'MISS') {
-      drawWaveForDancer(96, 264, 22);
-      drawWaveForDancer(296, 264, 22);
+      drawWaveForDancer(DANCER_LAYOUT.uniRahmi.x, DANCER_LAYOUT.uniRahmi.y, 22);
+      drawWaveForDancer(DANCER_LAYOUT.nisa.x, DANCER_LAYOUT.nisa.y, 22);
     }
   }
 
@@ -948,14 +1271,33 @@ export class TariGelombangScene extends Phaser.Scene {
     const progress = Phaser.Math.Clamp(this.songTimeMs / this.beatmap.durationMs, 0, 1);
     this.progressFill.setSize(Math.round(108 * progress), 6);
 
-    // Subtle idle beat bounce + wobble decay
+    // Subtle idle beat bounce + celebration & pose decay
+    if (this.celebrationTimerMs > 0) {
+      this.celebrationTimerMs = Math.max(0, this.celebrationTimerMs - clampedDelta);
+      if (this.celebrationTimerMs === 0 && this.currentPose === 'IDLE') {
+        for (const sp of this.companionSprites) {
+          this.setDancerFrame(sp, TARI_POSE_FRAME.IDLE, this.usingTariPenariSheet, 'IDLE');
+        }
+      }
+    }
+
     if (this.poseTimerMs > 0) {
       this.poseTimerMs = Math.max(0, this.poseTimerMs - clampedDelta);
       if (this.poseTimerMs === 0) {
         this.currentPose = 'IDLE';
+        this.lastHitQuality = 'NONE';
         this.poseText.setText('IKUTI IRAMA').setColor('#d8c7a0');
+        this.setDancerFrame(this.playerSprite, TARI_POSE_FRAME.IDLE, this.usingTariRizalSheet, 'IDLE');
         if (this.playerSprite instanceof Phaser.GameObjects.Sprite) {
-          this.playerSprite.setFrame(0);
+          this.playerSprite.clearTint();
+        }
+        if (this.celebrationTimerMs === 0) {
+          for (const sp of this.companionSprites) {
+            this.setDancerFrame(sp, TARI_POSE_FRAME.IDLE, this.usingTariPenariSheet, 'IDLE');
+            if (sp instanceof Phaser.GameObjects.Sprite) {
+              sp.clearTint();
+            }
+          }
         }
       }
     }
@@ -963,9 +1305,10 @@ export class TariGelombangScene extends Phaser.Scene {
 
     if (this.wobbleTimerMs > 0 && this.playerSprite) {
       this.wobbleTimerMs = Math.max(0, this.wobbleTimerMs - clampedDelta);
-      this.playerSprite.x = 196 + Math.sin(this.wobbleTimerMs * 0.09) * 5;
+      const base = this.getDancerBasePos('rizal');
+      this.playerSprite.x = base.x + Math.sin(this.wobbleTimerMs * 0.09) * 5;
       if (this.wobbleTimerMs === 0) {
-        this.playerSprite.x = 196;
+        this.playerSprite.x = base.x;
       }
     }
 
@@ -996,6 +1339,22 @@ export class TariGelombangScene extends Phaser.Scene {
       }
     }
 
+    // Apply subtle IDLE beat bounce to grounded dancers when no active pose tween is running
+    if (this.currentPose === 'IDLE' && this.wobbleTimerMs === 0) {
+      const dip = this.beatPulse;
+      const applyIdleBeatBounce = (
+        sp: Phaser.GameObjects.Sprite | Phaser.GameObjects.Rectangle | undefined,
+        base: { x: number; y: number; scale: number }
+      ) => {
+        if (!sp || this.tweens.isTweening(sp)) return;
+        sp.setPosition(base.x, base.y + dip * 1.5);
+        sp.setScale(base.scale * (1 + dip * 0.03), base.scale * (1 - dip * 0.035));
+      };
+      applyIdleBeatBounce(this.playerSprite, this.getDancerBasePos('rizal'));
+      applyIdleBeatBounce(this.companionSprites[0], this.getDancerBasePos('uniRahmi'));
+      applyIdleBeatBounce(this.companionSprites[1], this.getDancerBasePos('nisa'));
+    }
+
     if (this.beatPulse > 0) {
       this.beatPulse = Math.max(0, this.beatPulse - clampedDelta * 0.005);
     }
@@ -1016,6 +1375,28 @@ export class TariGelombangScene extends Phaser.Scene {
     const accuracy = this.computeAccuracy();
     const won = accuracy >= 65;
     this.resultWon = won;
+
+    // Set celebratory or sheepish finale poses behind the result card
+    this.setDancerFrame(
+      this.playerSprite,
+      won ? TARI_POSE_FRAME.UP : TARI_POSE_FRAME.MISS,
+      this.usingTariRizalSheet,
+      won ? 'UP' : 'MISS'
+    );
+    if (this.playerSprite instanceof Phaser.GameObjects.Sprite) {
+      this.playerSprite.clearTint();
+    }
+    for (const sp of this.companionSprites) {
+      this.setDancerFrame(
+        sp,
+        won ? PENARI_CELEBRATE_FRAME : TARI_POSE_FRAME.IDLE,
+        this.usingTariPenariSheet,
+        won ? 'UP' : 'IDLE'
+      );
+      if (sp instanceof Phaser.GameObjects.Sprite) {
+        sp.clearTint();
+      }
+    }
 
     if (won && !this.stateCommitted) {
       this.stateCommitted = true;

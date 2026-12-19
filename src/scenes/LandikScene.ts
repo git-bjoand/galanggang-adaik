@@ -33,13 +33,16 @@ type GustPhase = 'CALM' | 'WARNING' | 'ACTIVE';
 const VIEW_W = 640;
 const VIEW_H = 360;
 
-const PLAYER_ANCHOR = { x: 112, y: 344 };
-const ENEMY_ANCHOR = { x: 528, y: 344 };
+// Foreground POV anchor (Rizal's wooden spool hand bottom-left) & Diki's rival string bottom-right
+const SPOOL_ANCHOR = { x: 162, y: 312 };
+const ENEMY_ANCHOR = { x: 564, y: 348 };
 
 export class LandikScene extends Phaser.Scene {
   private tension = 0; // 0..100 (lose at 100)
   private enemyHp = 100; // 100..0 (win at 0)
   private elapsedSec = 0;
+  private spoolSpin = 0;
+  private pullBlend = 0; // 0 (ulur) .. 1 (tarik) for smooth foreground hand brace
 
   private spaceDown = false;
   private pointerDown = false;
@@ -59,10 +62,11 @@ export class LandikScene extends Phaser.Scene {
 
   // Visual objects
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
+  private povHandsGraphics!: Phaser.GameObjects.Graphics;
   private playerKite!: Phaser.GameObjects.Image | Phaser.GameObjects.Polygon;
   private enemyKite!: Phaser.GameObjects.Image | Phaser.GameObjects.Polygon;
-  private playerKitePos = { x: 248, y: 150 };
-  private enemyKitePos = { x: 392, y: 138 };
+  private playerKitePos = { x: 256, y: 146 };
+  private enemyKitePos = { x: 386, y: 132 };
 
   private tensionFill!: Phaser.GameObjects.Rectangle;
   private tensionPctText!: Phaser.GameObjects.Text;
@@ -88,9 +92,12 @@ export class LandikScene extends Phaser.Scene {
     this.drawSunsetBackdrop();
     this.dynamicGraphics = this.add.graphics().setDepth(8);
     this.createKites();
+    this.povHandsGraphics = this.add.graphics().setDepth(17);
     this.createHud();
     this.initAtmosphere();
     this.bindInputs();
+
+    this.redrawDynamicLayer(false);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       audioEngine.setBgmRate(1);
@@ -101,6 +108,8 @@ export class LandikScene extends Phaser.Scene {
     this.tension = 0;
     this.enemyHp = 100;
     this.elapsedSec = 0;
+    this.spoolSpin = 0;
+    this.pullBlend = 0;
     this.spaceDown = false;
     this.pointerDown = false;
     this.gustPhase = 'CALM';
@@ -113,79 +122,101 @@ export class LandikScene extends Phaser.Scene {
     this.windStreaks = [];
     this.sparks = [];
     this.sparkCooldownMs = 0;
-    this.playerKitePos = { x: 248, y: 150 };
-    this.enemyKitePos = { x: 392, y: 138 };
+    this.playerKitePos = { x: 256, y: 146 };
+    this.enemyKitePos = { x: 386, y: 132 };
   }
 
   private drawSunsetBackdrop(): void {
     const g = this.add.graphics().setDepth(0);
 
-    // Golden-hour layered pixel sky bands
+    // Rich golden-hour Minangkabau upward sky bands
     const bands = [
-      { y: 0, h: 52, color: 0x2c1d42 },
-      { y: 52, h: 52, color: 0x5d2a49 },
-      { y: 104, h: 52, color: 0x9e3b3f },
-      { y: 156, h: 52, color: 0xd46234 },
-      { y: 208, h: 52, color: 0xee963b },
-      { y: 260, h: 100, color: 0xf7c55f },
+      { y: 0, h: 48, color: 0x261a3d },
+      { y: 48, h: 50, color: 0x562849 },
+      { y: 98, h: 54, color: 0x993a40 },
+      { y: 152, h: 52, color: 0xd15f34 },
+      { y: 204, h: 54, color: 0xee953a },
+      { y: 258, h: 102, color: 0xf7c55f },
     ];
     for (const b of bands) {
       g.fillStyle(b.color, 1);
       g.fillRect(0, b.y, VIEW_W, b.h);
     }
 
-    // Setting sun disk + soft halo
-    g.fillStyle(0xffe999, 0.22);
-    g.fillCircle(320, 266, 74);
-    g.fillStyle(0xffe999, 0.35);
-    g.fillCircle(320, 266, 52);
+    // Soft radiant sunbeams fanning skyward behind Bukit Barisan
+    g.fillStyle(0xffe79e, 0.08);
+    g.fillTriangle(320, 286, 80, 0, 200, 0);
+    g.fillTriangle(320, 286, 280, 0, 390, 0);
+    g.fillTriangle(320, 286, 480, 0, 600, 0);
+
+    // Setting sun disk + warm layered halo
+    g.fillStyle(0xffe999, 0.2);
+    g.fillCircle(320, 282, 82);
+    g.fillStyle(0xffe999, 0.34);
+    g.fillCircle(320, 282, 54);
     g.fillStyle(0xfff4c2, 1);
-    g.fillCircle(320, 266, 34);
+    g.fillCircle(320, 282, 32);
 
-    // Distant Bukit Barisan mountain ridge
-    g.fillStyle(0x522536, 0.9);
-    g.fillTriangle(-20, 300, 110, 224, 240, 300);
-    g.fillTriangle(160, 300, 310, 236, 460, 300);
-    g.fillTriangle(380, 300, 540, 218, 670, 300);
+    // Distant Bukit Barisan mountain ridge (low horizon for expansive skyward gaze)
+    g.fillStyle(0x522536, 0.92);
+    g.fillTriangle(-20, 316, 108, 242, 240, 316);
+    g.fillTriangle(164, 316, 314, 250, 466, 316);
+    g.fillTriangle(382, 316, 542, 236, 670, 316);
 
-    // Silhouette horizon hills + Minang Rumah Gadang Bagonjong
-    g.fillStyle(0x1f1116, 1);
-    g.fillRect(0, 294, VIEW_W, 66);
+    // Silhouette Nagari horizon ground strip
+    g.fillStyle(0x1b0f14, 1);
+    g.fillRect(0, 306, VIEW_W, 54);
 
-    // Left Rumah Gadang silhouette
-    g.fillTriangle(168, 294, 184, 244, 216, 294);
-    g.fillTriangle(206, 294, 234, 254, 260, 294);
-    g.fillRect(184, 276, 118, 22);
-    g.fillTriangle(260, 294, 286, 254, 312, 294);
-    g.fillTriangle(298, 294, 326, 244, 344, 294);
-    // Warm glowing windows in Rumah Gadang silhouette
-    g.fillStyle(0xf5c84c, 0.85);
-    g.fillRect(216, 286, 8, 8);
-    g.fillRect(246, 286, 8, 8);
-    g.fillRect(276, 286, 8, 8);
+    // Sculpted Rumah Gadang Bagonjong silhouette on lower-center-left horizon
+    const rgX = 258;
+    const rgY = 308;
+    g.fillStyle(0x1b0f14, 1);
+    g.fillRect(rgX - 54, rgY - 22, 108, 24);
+    g.beginPath();
+    g.moveTo(rgX - 64, rgY - 20);
+    g.lineTo(rgX - 78, rgY - 56);
+    g.lineTo(rgX - 50, rgY - 34);
+    g.lineTo(rgX - 32, rgY - 30);
+    g.lineTo(rgX - 22, rgY - 48);
+    g.lineTo(rgX - 10, rgY - 31);
+    g.lineTo(rgX, rgY - 29);
+    g.lineTo(rgX + 10, rgY - 31);
+    g.lineTo(rgX + 22, rgY - 48);
+    g.lineTo(rgX + 32, rgY - 30);
+    g.lineTo(rgX + 50, rgY - 34);
+    g.lineTo(rgX + 78, rgY - 56);
+    g.lineTo(rgX + 64, rgY - 20);
+    g.closePath();
+    g.fillPath();
+    // Warm glowing windows in Rumah Gadang
+    g.fillStyle(0xf5c84c, 0.88);
+    g.fillRect(rgX - 36, rgY - 14, 7, 7);
+    g.fillRect(rgX - 12, rgY - 14, 7, 7);
+    g.fillRect(rgX + 12, rgY - 14, 7, 7);
+    g.fillRect(rgX + 34, rgY - 14, 7, 7);
 
-    // Right palm tree & Surau roof silhouette
-    g.fillStyle(0x1f1116, 1);
-    g.fillTriangle(430, 294, 462, 262, 494, 294);
-    g.fillTriangle(442, 270, 462, 248, 482, 270);
-    g.fillRect(438, 284, 48, 16);
+    // Surau tiered roof silhouette on lower-right horizon
+    g.fillStyle(0x1b0f14, 1);
+    g.fillTriangle(422, 308, 456, 276, 490, 308);
+    g.fillTriangle(434, 284, 456, 260, 478, 284);
+    g.fillRect(432, 296, 48, 16);
+    g.fillStyle(0xf5c84c, 0.78);
+    g.fillRect(446, 299, 5, 5);
+    g.fillRect(461, 299, 5, 5);
 
-    // Coconut palms left & right edges with gracefully curved trunks and arching fronds
+    // Coconut palms framing left & right edges with curved trunks & arching fronds
     const drawPalm = (baseX: number, baseY: number, lean: number) => {
-      // Segmented curved trunk
       for (let i = 0; i < 8; i++) {
         const t = i / 7;
-        const tx = Math.round(baseX + lean * t * t * 14);
+        const tx = Math.round(baseX + lean * t * t * 15);
         const ty = Math.round(baseY - i * 8);
         const w = Math.max(3, 6 - Math.floor(i / 3));
-        g.fillStyle(0x1f1116, 1);
+        g.fillStyle(0x1b0f14, 1);
         g.fillRect(tx - Math.floor(w / 2), ty - 8, w, 9);
       }
-      const topX = Math.round(baseX + lean * 14);
+      const topX = Math.round(baseX + lean * 15);
       const topY = baseY - 60;
-      // Crown cluster
       g.fillCircle(topX, topY + 2, 4);
-      // 6 arching palm fronds with pixel leaflet droplets
       const fronds: Array<{ dx: number; dy: number; droop: number }> = [
         { dx: -28, dy: -6, droop: 14 },
         { dx: -22, dy: -18, droop: 10 },
@@ -194,7 +225,7 @@ export class LandikScene extends Phaser.Scene {
         { dx: 24, dy: -16, droop: 11 },
         { dx: 30, dy: -4, droop: 15 },
       ];
-      g.lineStyle(2, 0x1f1116, 1);
+      g.lineStyle(2, 0x1b0f14, 1);
       for (const f of fronds) {
         const cx = topX + f.dx * 0.55;
         const cy = topY + f.dy - 6;
@@ -209,32 +240,41 @@ export class LandikScene extends Phaser.Scene {
           const py = inv * inv * topY + 2 * inv * u * cy + u * u * ey;
           if (s === 0) g.moveTo(px, py);
           else g.lineTo(px, py);
-          // Tiny hanging leaflets along outer half of each frond
           if (s >= 2 && s <= 7) {
-            g.fillStyle(0x1f1116, 1);
+            g.fillStyle(0x1b0f14, 1);
             g.fillRect(Math.round(px), Math.round(py), 2, 4 + (s % 2));
           }
         }
         g.strokePath();
       }
     };
+    drawPalm(42, 310, 1);
+    drawPalm(596, 310, -1);
 
-    drawPalm(48, 298, 1);
-    drawPalm(588, 298, -1);
-
-    // Two kite flyer silhouettes at anchors
+    // Distant Diki rival flyer silhouette in the lower-right field corner
     g.fillStyle(0x12090d, 1);
-    g.fillCircle(PLAYER_ANCHOR.x - 4, PLAYER_ANCHOR.y - 16, 5);
-    g.fillRect(PLAYER_ANCHOR.x - 9, PLAYER_ANCHOR.y - 11, 10, 14);
-    g.fillCircle(ENEMY_ANCHOR.x + 4, ENEMY_ANCHOR.y - 16, 5);
-    g.fillRect(ENEMY_ANCHOR.x - 1, ENEMY_ANCHOR.y - 11, 10, 14);
+    g.fillCircle(ENEMY_ANCHOR.x + 8, ENEMY_ANCHOR.y - 16, 5);
+    g.fillRect(ENEMY_ANCHOR.x + 3, ENEMY_ANCHOR.y - 11, 10, 14);
+    g.lineStyle(2, 0x12090d, 1);
+    g.lineBetween(ENEMY_ANCHOR.x + 4, ENEMY_ANCHOR.y - 8, ENEMY_ANCHOR.x - 4, ENEMY_ANCHOR.y - 14);
+    this.add
+      .text(ENEMY_ANCHOR.x + 8, ENEMY_ANCHOR.y - 28, 'DIKI', {
+        fontFamily: 'monospace',
+        fontSize: '8px',
+        fontStyle: 'bold',
+        color: '#9ecbff',
+        stroke: '#12090d',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(5);
   }
 
   private createKites(): void {
     if (this.textures.exists('kite-player')) {
       this.playerKite = this.add
         .image(this.playerKitePos.x, this.playerKitePos.y, 'kite-player')
-        .setScale(1.45)
+        .setScale(1.48)
         .setDepth(12);
     } else {
       this.playerKite = this.add
@@ -246,7 +286,7 @@ export class LandikScene extends Phaser.Scene {
     if (this.textures.exists('kite-enemy')) {
       this.enemyKite = this.add
         .image(this.enemyKitePos.x, this.enemyKitePos.y, 'kite-enemy')
-        .setScale(1.45)
+        .setScale(1.42)
         .setDepth(12);
     } else {
       this.enemyKite = this.add
@@ -264,7 +304,7 @@ export class LandikScene extends Phaser.Scene {
     g.lineStyle(2, 0xd9a441, 1);
     g.strokeRect(12, 10, 212, 46);
 
-    // Top-right panel: Opponent String HP
+    // Top-right panel: Diki String HP
     g.fillStyle(0x1b100b, 0.88);
     g.fillRect(416, 10, 212, 46);
     g.lineStyle(2, 0xd9a441, 1);
@@ -306,7 +346,7 @@ export class LandikScene extends Phaser.Scene {
       .setVisible(false);
 
     this.add
-      .text(426, 16, 'BENANG LAWAN', {
+      .text(426, 16, 'BENANG DIKI', {
         fontFamily: 'monospace',
         fontSize: '10px',
         fontStyle: 'bold',
@@ -355,11 +395,11 @@ export class LandikScene extends Phaser.Scene {
       .setOrigin(0.5);
     this.gustBanner.add([this.gustBannerBg, this.gustBannerText]);
 
-    // Bottom mode & hint bar
+    // Bottom mode & hint bar (shifted slightly right of foreground spool hands so nothing overlaps!)
     this.modeBadge = this.add
-      .text(VIEW_W / 2, 326, 'ULUR (MENDINGINKAN)', {
+      .text(VIEW_W / 2 + 34, 326, 'ULUR (MENDINGINKAN)', {
         fontFamily: 'monospace',
-        fontSize: '12px',
+        fontSize: '11px',
         fontStyle: 'bold',
         color: '#7be382',
         stroke: '#160b07',
@@ -369,7 +409,7 @@ export class LandikScene extends Phaser.Scene {
       .setDepth(24);
 
     this.add
-      .text(VIEW_W / 2, 346, '[TAHAN KLIK KIRI / SPACE] TARIK  •  [LEPAS] ULUR  •  [Esc] Keluar', {
+      .text(VIEW_W / 2 + 34, 346, '[TAHAN KLIK / SPACE] TARIK • [LEPAS] ULUR • [ESC] Keluar', {
         fontFamily: 'monospace',
         fontSize: '9px',
         color: '#f7ecd2',
@@ -382,18 +422,18 @@ export class LandikScene extends Phaser.Scene {
 
   private initAtmosphere(): void {
     this.clouds = [
-      { x: 60, y: 74, w: 68, h: 16, speed: 12 },
-      { x: 240, y: 102, w: 84, h: 18, speed: 9 },
-      { x: 450, y: 66, w: 72, h: 16, speed: 14 },
-      { x: 560, y: 124, w: 58, h: 14, speed: 11 },
+      { x: 60, y: 74, w: 72, h: 16, speed: 12 },
+      { x: 240, y: 102, w: 88, h: 18, speed: 9 },
+      { x: 450, y: 66, w: 76, h: 16, speed: 14 },
+      { x: 560, y: 124, w: 62, h: 14, speed: 11 },
     ];
-    for (let i = 0; i < 18; i++) {
+    for (let i = 0; i < 24; i++) {
       this.windStreaks.push({
         x: Phaser.Math.Between(0, VIEW_W),
-        y: Phaser.Math.Between(48, 280),
-        len: Phaser.Math.Between(24, 58),
-        speed: Phaser.Math.Between(240, 420),
-        alpha: Phaser.Math.FloatBetween(0.3, 0.8),
+        y: Phaser.Math.Between(44, 286),
+        len: Phaser.Math.Between(28, 68),
+        speed: Phaser.Math.Between(260, 460),
+        alpha: Phaser.Math.FloatBetween(0.28, 0.85),
       });
     }
   }
@@ -449,16 +489,16 @@ export class LandikScene extends Phaser.Scene {
   }
 
   private spawnClashSpark(x: number, y: number): void {
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       const rect = this.add
-        .rectangle(x, y, 3, 3, i % 2 === 0 ? 0xfff4c2 : 0xff9f43)
+        .rectangle(x, y, i === 0 ? 4 : 3, i === 0 ? 4 : 3, i % 2 === 0 ? 0xfff7cc : 0xff9f43)
         .setDepth(16);
       this.sparks.push({
         rect,
-        vx: Phaser.Math.Between(-90, 90),
-        vy: Phaser.Math.Between(-90, 50),
+        vx: Phaser.Math.Between(-110, 110),
+        vy: Phaser.Math.Between(-105, 55),
         lifeMs: 0,
-        maxLifeMs: Phaser.Math.Between(160, 280),
+        maxLifeMs: Phaser.Math.Between(160, 290),
       });
     }
   }
@@ -474,13 +514,13 @@ export class LandikScene extends Phaser.Scene {
     if (this.phase === 'SNAPPING') {
       this.snapTimerMs -= dtMs;
       if (this.resultWon) {
-        this.enemyKitePos.x += 120 * dtSec;
-        this.enemyKitePos.y -= 95 * dtSec;
-        this.enemyKite.angle += 240 * dtSec;
+        this.enemyKitePos.x += 126 * dtSec;
+        this.enemyKitePos.y -= 98 * dtSec;
+        this.enemyKite.angle += 260 * dtSec;
       } else {
-        this.playerKitePos.x -= 120 * dtSec;
-        this.playerKitePos.y -= 90 * dtSec;
-        this.playerKite.angle -= 240 * dtSec;
+        this.playerKitePos.x -= 126 * dtSec;
+        this.playerKitePos.y -= 92 * dtSec;
+        this.playerKite.angle -= 260 * dtSec;
       }
       this.playerKite.setPosition(Math.round(this.playerKitePos.x), Math.round(this.playerKitePos.y));
       this.enemyKite.setPosition(Math.round(this.enemyKitePos.x), Math.round(this.enemyKitePos.y));
@@ -529,13 +569,17 @@ export class LandikScene extends Phaser.Scene {
     const pulling = this.isPulling();
     const gustMult = this.gustPhase === 'ACTIVE' ? 2.0 : 1.0;
 
+    // Animate foreground spool spin & hand pull brace
+    this.pullBlend = Phaser.Math.Linear(this.pullBlend, pulling ? 1 : 0, 10 * dtSec);
+    this.spoolSpin += (pulling ? -11.5 : 5.5) * dtSec;
+
     if (pulling) {
-      // TARIK: rapidly damages opponent string HP, raises player tension (2x during gust)
+      // TARIK: rapidly damages Diki's string HP, raises player tension (2x during gust)
       this.enemyHp = Math.max(0, this.enemyHp - 22 * dtSec);
       this.tension = Math.min(100, this.tension + 26 * gustMult * dtSec);
 
       this.modeBadge.setText(
-        this.gustPhase === 'ACTIVE' ? 'TARIK! (BAHAYA ANGIN 2x!)' : 'TARIK! (GESEK BENANG LAWAN)'
+        this.gustPhase === 'ACTIVE' ? 'TARIK! (BAHAYA ANGIN 2x!)' : 'TARIK! (GESEK BENANG DIKI)'
       );
       this.modeBadge.setColor(this.gustPhase === 'ACTIVE' ? '#ff6b6b' : '#ffe066');
     } else {
@@ -547,41 +591,37 @@ export class LandikScene extends Phaser.Scene {
       this.modeBadge.setColor('#7be382');
     }
 
-    // Dynamic kite movement
-    const gustPushX = this.gustPhase === 'ACTIVE' ? -24 : 0;
-    const pullCloseness = pulling ? 34 : 0;
-    const targetPlayerX = 248 + pullCloseness + Math.sin(this.elapsedSec * 2.5) * 14 + gustPushX * 0.5;
-    const targetPlayerY = 148 - (pulling ? 12 : 0) + Math.cos(this.elapsedSec * 3.1) * 10;
-    const targetEnemyX = 392 - pullCloseness + Math.cos(this.elapsedSec * 2.2) * 15 + gustPushX;
-    const targetEnemyY = 138 + Math.sin(this.elapsedSec * 2.9) * 11;
+    // Expressive kite dive/bank movement (kites cross closer when pulling taut!)
+    const gustPushX = this.gustPhase === 'ACTIVE' ? -28 : this.gustPhase === 'WARNING' ? -8 : 0;
+    const pullCloseness = pulling ? 42 : 0;
+    const targetPlayerX = 252 + pullCloseness + Math.sin(this.elapsedSec * 2.6) * 14 + gustPushX * 0.55;
+    const targetPlayerY = 146 - (pulling ? 16 : 0) + Math.cos(this.elapsedSec * 3.1) * 11;
+    const targetEnemyX = 390 - pullCloseness + Math.cos(this.elapsedSec * 2.3) * 15 + gustPushX;
+    const targetEnemyY = 136 + (pulling ? 6 : 0) + Math.sin(this.elapsedSec * 2.9) * 11;
 
     this.playerKitePos.x = Phaser.Math.Linear(this.playerKitePos.x, targetPlayerX, 8 * dtSec);
     this.playerKitePos.y = Phaser.Math.Linear(this.playerKitePos.y, targetPlayerY, 8 * dtSec);
     this.enemyKitePos.x = Phaser.Math.Linear(this.enemyKitePos.x, targetEnemyX, 8 * dtSec);
     this.enemyKitePos.y = Phaser.Math.Linear(this.enemyKitePos.y, targetEnemyY, 8 * dtSec);
 
-    const shake = this.tension > 72 ? (Math.random() - 0.5) * 4 : 0;
+    const shake = this.tension > 72 ? (Math.random() - 0.5) * 4.5 : 0;
     this.playerKite.setPosition(
       Math.round(this.playerKitePos.x + shake),
       Math.round(this.playerKitePos.y + shake)
     );
     this.enemyKite.setPosition(Math.round(this.enemyKitePos.x), Math.round(this.enemyKitePos.y));
 
-    this.playerKite.setAngle(
-      (pulling ? 14 : -8) + Math.sin(this.elapsedSec * 4) * 6 + (this.gustPhase === 'ACTIVE' ? -10 : 0)
-    );
-    this.enemyKite.setAngle(
-      (pulling ? -14 : 6) + Math.cos(this.elapsedSec * 3.6) * 6 + (this.gustPhase === 'ACTIVE' ? -12 : 0)
-    );
+    const windTilt = this.gustPhase === 'ACTIVE' ? -15 : this.gustPhase === 'WARNING' ? -5 : 0;
+    this.playerKite.setAngle((pulling ? 20 : -9) + Math.sin(this.elapsedSec * 4.2) * 6 + windTilt);
+    this.enemyKite.setAngle((pulling ? -18 : 7) + Math.cos(this.elapsedSec * 3.7) * 6 + windTilt * 1.1);
 
-    // Friction sparks where strings cross while pulling
+    // Friction sparks where strings cross/saw against each other while pulling
     if (pulling) {
       this.sparkCooldownMs -= dtMs;
       if (this.sparkCooldownMs <= 0) {
-        this.sparkCooldownMs = 85;
-        const clashX = (this.playerKitePos.x + this.enemyKitePos.x) * 0.5;
-        const clashY = (this.playerKitePos.y + this.enemyKitePos.y) * 0.5 + 34;
-        this.spawnClashSpark(clashX, clashY);
+        this.sparkCooldownMs = 75;
+        const clash = this.getStringClashPoint();
+        this.spawnClashSpark(clash.x, clash.y);
       }
     }
 
@@ -596,21 +636,29 @@ export class LandikScene extends Phaser.Scene {
     }
   }
 
+  private getStringClashPoint(): { x: number; y: number } {
+    // Visual crossing zone in mid-sky between Rizal's string and Diki's string
+    const mx = (this.playerKitePos.x + this.enemyKitePos.x) * 0.5;
+    const my = (this.playerKitePos.y + this.enemyKitePos.y) * 0.5 + 36;
+    return { x: mx, y: my };
+  }
+
   private updateCloudsAndWind(dtSec: number): void {
-    const speedBoost = this.gustPhase === 'ACTIVE' ? 3.8 : 1.0;
+    const speedBoost = this.gustPhase === 'ACTIVE' ? 4.2 : this.gustPhase === 'WARNING' ? 1.8 : 1.0;
     for (const c of this.clouds) {
       c.x -= c.speed * speedBoost * dtSec;
-      if (c.x + c.w < -10) {
+      if (c.x + c.w < -12) {
         c.x = VIEW_W + 20;
       }
     }
-    if (this.gustPhase === 'ACTIVE') {
+    if (this.gustPhase !== 'CALM') {
+      const mult = this.gustPhase === 'ACTIVE' ? 1.0 : 0.45;
       for (const w of this.windStreaks) {
-        w.x -= w.speed * dtSec;
-        w.y += w.speed * 0.14 * dtSec;
-        if (w.x + w.len < 0 || w.y > 290) {
+        w.x -= w.speed * mult * dtSec;
+        w.y += w.speed * 0.15 * mult * dtSec;
+        if (w.x + w.len < 0 || w.y > 300) {
           w.x = VIEW_W + Phaser.Math.Between(10, 90);
-          w.y = Phaser.Math.Between(44, 240);
+          w.y = Phaser.Math.Between(42, 248);
         }
       }
     }
@@ -653,23 +701,31 @@ export class LandikScene extends Phaser.Scene {
     const g = this.dynamicGraphics;
     g.clear();
 
-    // Soft sunset clouds
+    // Soft sunset clouds drifting with wind speed
     for (const c of this.clouds) {
-      g.fillStyle(0xf7b267, 0.35);
+      g.fillStyle(0xf7b267, 0.36);
       g.fillRoundedRect(Math.round(c.x), Math.round(c.y), c.w, c.h, 6);
-      g.fillStyle(0xffd68a, 0.35);
+      g.fillStyle(0xffd68a, 0.36);
       g.fillRoundedRect(Math.round(c.x + 10), Math.round(c.y - 5), c.w * 0.65, c.h * 0.7, 5);
     }
 
-    // Wind streaks during gust
-    if (this.gustPhase === 'ACTIVE') {
+    // Wind streaks across sky matching gustPhase (subtle on WARNING, fierce on ACTIVE)
+    if (this.gustPhase !== 'CALM') {
+      const alphaScale = this.gustPhase === 'ACTIVE' ? 1.0 : 0.32;
+      const lineW = this.gustPhase === 'ACTIVE' ? 2 : 1;
       for (const w of this.windStreaks) {
-        g.lineStyle(2, 0xfff4c2, w.alpha);
-        g.lineBetween(w.x, w.y, w.x + w.len, w.y - w.len * 0.14);
+        g.lineStyle(lineW, 0xfff4c2, w.alpha * alphaScale);
+        g.lineBetween(w.x, w.y, w.x + w.len, w.y - w.len * 0.15);
       }
     }
 
-    // Helper to draw curved quadratic bezier kite string
+    // Foreground hand anchor dynamically shifts slightly back/down when Rizal pulls taut
+    const handPullX = SPOOL_ANCHOR.x - this.pullBlend * 8;
+    const handPullY = SPOOL_ANCHOR.y + this.pullBlend * 8;
+    const stringStartX = handPullX + 20;
+    const stringStartY = handPullY - 12;
+
+    // Helper to draw curved quadratic bezier kite string with optional tension vibration wave
     const drawCurvedString = (
       x0: number,
       y0: number,
@@ -684,11 +740,12 @@ export class LandikScene extends Phaser.Scene {
       const cy = (y0 + y1) * 0.5 + slack + (Math.random() - 0.5) * vibrate;
       g.lineStyle(width, color, 0.95);
       g.beginPath();
-      const steps = 16;
+      const steps = 18;
       for (let i = 0; i <= steps; i++) {
         const t = i / steps;
         const inv = 1 - t;
-        const px = inv * inv * x0 + 2 * inv * t * cx + t * t * x1;
+        const wave = vibrate > 0 ? Math.sin(this.elapsedSec * 48 + t * 14) * vibrate * 0.45 * Math.sin(t * Math.PI) : 0;
+        const px = inv * inv * x0 + 2 * inv * t * cx + t * t * x1 + wave;
         const py = inv * inv * y0 + 2 * inv * t * cy + t * t * y1;
         if (i === 0) g.moveTo(px, py);
         else g.lineTo(px, py);
@@ -696,27 +753,27 @@ export class LandikScene extends Phaser.Scene {
       g.strokePath();
     };
 
-    // Draw player string attached cleanly to kite center behind sprite (unless snapped on lose)
+    // Draw player's taut benang gelasan receding from Rizal's foreground hands up into the sky
     if (!(this.phase !== 'PLAYING' && !this.resultWon)) {
-      const playerSlack = pulling ? Math.max(4, 24 - this.tension * 0.22) : 52;
+      const playerSlack = pulling ? Math.max(2, 20 - this.tension * 0.18) : 50;
       const playerStringColor =
-        this.tension >= 75 ? 0xff4d4d : this.tension >= 45 ? 0xffe066 : 0xfff5db;
-      const vib = pulling ? 1 + (this.tension / 100) * 4.5 : 0;
+        this.tension >= 75 ? 0xff4d4d : this.tension >= 45 ? 0xffe066 : 0xfff7e0;
+      const vib = pulling ? 1.2 + (this.tension / 100) * 5.2 : 0;
       drawCurvedString(
-        PLAYER_ANCHOR.x,
-        PLAYER_ANCHOR.y,
+        stringStartX,
+        stringStartY,
         this.playerKitePos.x,
         this.playerKitePos.y,
         playerSlack,
         playerStringColor,
-        pulling ? 2 : 1.5,
+        pulling ? 2.2 : 1.5,
         vib
       );
     }
 
-    // Draw opponent string attached cleanly to kite center behind sprite (unless snapped on win)
+    // Draw Diki's rival string from lower-right corner up to Diki's kite
     if (!(this.phase !== 'PLAYING' && this.resultWon)) {
-      const enemySlack = pulling ? 16 : 40;
+      const enemySlack = pulling ? 14 : 40;
       const enemyStringColor = this.enemyHp <= 30 ? 0xff9f43 : 0xd8ecff;
       drawCurvedString(
         ENEMY_ANCHOR.x,
@@ -725,12 +782,23 @@ export class LandikScene extends Phaser.Scene {
         this.enemyKitePos.y,
         enemySlack,
         enemyStringColor,
-        1.5,
-        pulling ? 2.5 : 0
+        1.6,
+        pulling ? 3.0 : 0
       );
     }
 
-    // Fluttering kite tails attached cleanly to each kite's rotated bottom tip
+    // Glowing cutting friction halo where the lines clash during TARIK!
+    if (pulling && this.phase === 'PLAYING') {
+      const clash = this.getStringClashPoint();
+      const pulse = 8 + Math.sin(this.elapsedSec * 28) * 3;
+      g.fillStyle(0xffe066, 0.28);
+      g.fillCircle(clash.x, clash.y, pulse * 1.4);
+      g.fillStyle(0xfff9d6, 0.8);
+      g.fillCircle(clash.x, clash.y, pulse * 0.45);
+    }
+
+    // Expressive multi-segment fluttering kite tails responding to wind velocity
+    const windWhip = this.gustPhase === 'ACTIVE' ? 1.85 : this.gustPhase === 'WARNING' ? 1.3 : 1.0;
     const drawTail = (
       kx: number,
       ky: number,
@@ -747,14 +815,17 @@ export class LandikScene extends Phaser.Scene {
       g.beginPath();
       g.moveTo(startX, startY);
       const pts: Array<{ x: number; y: number }> = [];
-      for (let i = 1; i <= 5; i++) {
-        const tx = startX + Math.sin(this.elapsedSec * 7 + i * 0.9 + phaseShift) * (3 + i * 1.6);
-        const ty = startY + i * 7.5;
+      for (let i = 1; i <= 6; i++) {
+        const gustDrift = this.gustPhase === 'ACTIVE' ? -i * 3.8 : 0;
+        const tx =
+          startX +
+          gustDrift +
+          Math.sin(this.elapsedSec * 7.5 * windWhip + i * 0.95 + phaseShift) * (3 + i * 1.7);
+        const ty = startY + i * 7.2;
         g.lineTo(tx, ty);
         pts.push({ x: tx, y: ty });
       }
       g.strokePath();
-      // Small pixel ribbon bows along tail
       g.fillStyle(bowColor, 0.95);
       for (let i = 1; i < pts.length; i += 2) {
         g.fillRect(Math.round(pts[i].x) - 3, Math.round(pts[i].y) - 1, 6, 2);
@@ -776,6 +847,94 @@ export class LandikScene extends Phaser.Scene {
       0xffffff,
       2.2
     );
+
+    // Foreground First-Person POV: Rizal's hands gripping wooden kite spool (gulungan benang)
+    this.drawPovSpoolAndHands(handPullX, handPullY, pulling);
+  }
+
+  private drawPovSpoolAndHands(hx: number, hy: number, pulling: boolean): void {
+    const pg = this.povHandsGraphics;
+    pg.clear();
+
+    const tremorX = pulling && this.tension > 55 ? (Math.random() - 0.5) * 2.5 : 0;
+    const tremorY = pulling && this.tension > 55 ? (Math.random() - 0.5) * 2.5 : 0;
+    const sx = hx - 32 + tremorX;
+    const sy = hy + 10 + tremorY;
+
+    // Left forearm holding the wooden spool (entering from bottom-left)
+    pg.fillStyle(0x21130c, 1);
+    pg.fillRoundedRect(sx - 44, sy + 6, 52, 46, 10);
+    pg.fillStyle(0x283240, 1);
+    pg.fillRoundedRect(sx - 42, sy + 14, 48, 38, 8);
+    pg.fillStyle(0xd9a441, 1);
+    pg.fillRect(sx - 40, sy + 16, 44, 3);
+
+    // Carved Wooden Kite Spool (Gulungan Benang / Galondong)
+    const spoolR = 22;
+    // Outer wooden rim
+    pg.fillStyle(0x2b160b, 1);
+    pg.fillCircle(sx, sy, spoolR + 3);
+    pg.fillStyle(0x9e632f, 1);
+    pg.fillCircle(sx, sy, spoolR);
+    pg.fillStyle(0xc98a4b, 1);
+    pg.fillCircle(sx - 2, sy - 2, spoolR - 4);
+
+    // Wound gelasan thread core (gold-cream thread coil)
+    pg.fillStyle(0xf2e4c4, 1);
+    pg.fillCircle(sx, sy, 13);
+    pg.lineStyle(1.5, 0xd4b679, 0.9);
+    pg.strokeCircle(sx, sy, 10);
+    pg.strokeCircle(sx, sy, 7);
+
+    // Rotating wooden spokes so you visually feel TARIK vs ULUR spinning!
+    pg.lineStyle(3, 0x5c3416, 1);
+    for (let i = 0; i < 4; i++) {
+      const ang = this.spoolSpin + (i * Math.PI) / 2;
+      pg.lineBetween(
+        sx + Math.cos(ang) * 4,
+        sy + Math.sin(ang) * 4,
+        sx + Math.cos(ang) * (spoolR - 3),
+        sy + Math.sin(ang) * (spoolR - 3)
+      );
+    }
+    // Center wooden spindle peg
+    pg.fillStyle(0x3a200e, 1);
+    pg.fillCircle(sx, sy, 5);
+    pg.fillStyle(0xe0ad6c, 1);
+    pg.fillCircle(sx - 1, sy - 1, 2.5);
+
+    // Left fingers wrapping bottom-left of spool
+    pg.fillStyle(0x24140c, 1);
+    pg.fillRoundedRect(sx - 24, sy + 2, 22, 18, 6);
+    pg.fillStyle(0xd8a272, 1);
+    pg.fillRoundedRect(sx - 22, sy + 4, 18, 14, 5);
+
+    // String segment feeding from spool rim to Rizal's right pulling hand!
+    const pinchX = hx + 20 + tremorX;
+    const pinchY = hy - 12 + tremorY;
+    pg.lineStyle(2, this.tension >= 75 ? 0xff5c5c : 0xfff5db, 0.95);
+    pg.lineBetween(sx + 10, sy - 10, pinchX, pinchY);
+
+    // Right forearm & pulling hand pinching/tugging the benang gelasan!
+    pg.fillStyle(0x21130c, 1);
+    pg.fillRoundedRect(pinchX - 8, pinchY + 2, 34, 56, 10);
+    pg.fillStyle(0xd8a272, 1);
+    pg.fillRoundedRect(pinchX - 5, pinchY + 5, 28, 52, 8);
+    pg.fillStyle(0x283240, 1);
+    pg.fillRoundedRect(pinchX - 6, pinchY + 28, 32, 30, 6);
+    pg.fillStyle(0xd9a441, 1);
+    pg.fillRect(pinchX - 6, pinchY + 28, 32, 3);
+
+    // Pinched fingers gripping string (tighter + cloth finger-guard tape when pulling!)
+    pg.fillStyle(0x24140c, 1);
+    pg.fillEllipse(pinchX + 3, pinchY + 2, 24, 18);
+    pg.fillStyle(0xe4b284, 1);
+    pg.fillEllipse(pinchX + 3, pinchY + 2, 20, 14);
+    // White cloth finger-wrap (pelindung jari dari benang gelasan!)
+    pg.fillStyle(0xf5efe2, 1);
+    pg.fillRect(pinchX - 5, pinchY - 4, 9, 6);
+    pg.fillStyle(0xb82925, 0.85);
+    pg.fillRect(pinchX - 5, pinchY - 2, 9, 2);
   }
 
   private triggerSnapOutcome(won: boolean): void {
@@ -833,7 +992,7 @@ export class LandikScene extends Phaser.Scene {
       );
     }
     const summary = this.resultWon
-      ? 'Menang Malandik! Benang lawan putus, +Rp 1.500.'
+      ? 'Menang Malandik melawan Diki! Benang lawan putus, +Rp 1.500.'
       : 'Benang layangan putus saat Malandik. Coba lagi nanti!';
 
     audioEngine.sfxInteract();

@@ -1,3 +1,5 @@
+import { socialState } from './SocialState';
+
 export type TimeOfDay = 'PAGI' | 'SIANG' | 'SORE' | 'MALAM';
 
 export type QuestFlagValue = boolean | number | string;
@@ -62,7 +64,7 @@ export type ActivityId =
   | 'landik'
   | 'silek';
 
-export type LocationName = 'Nagari Minang' | 'Rumah Gadang' | 'Surau';
+export type LocationName = 'Nagari Minang' | 'Rumah Gadang' | 'Surau' | 'Lapau Tek Yanti';
 
 export interface HighScores {
   sipakTekong: number;
@@ -517,6 +519,7 @@ export class GameStateManager {
         this.data.paddyState = 'READY_TO_HARVEST';
       }
     }
+    socialState.resetDailyCaps();
     this.save();
     this.emit();
   }

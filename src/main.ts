@@ -5,6 +5,7 @@ import { OutdoorScene } from './scenes/OutdoorScene';
 import { UIScene } from './scenes/UIScene';
 import { RumahGadangScene } from './scenes/RumahGadangScene';
 import { SurauScene } from './scenes/SurauScene';
+import { LapauScene } from './scenes/LapauScene';
 import { SipakTekongThrowScene } from './scenes/SipakTekongThrowScene';
 import { TariGelombangScene } from './scenes/TariGelombangScene';
 import { PacuKabauScene } from './scenes/PacuKabauScene';
@@ -53,6 +54,7 @@ const config: Phaser.Types.Core.GameConfig = {
     UIScene,
     RumahGadangScene,
     SurauScene,
+    LapauScene,
     SipakTekongThrowScene,
     TariGelombangScene,
     PacuKabauScene,

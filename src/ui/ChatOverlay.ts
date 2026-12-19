@@ -1,0 +1,599 @@
+import './chatOverlay.css';
+import {
+  getNpcProfile,
+  resolveNpcExpression,
+  type NpcProfile,
+} from '../data/npcProfiles';
+import {
+  FRIENDSHIP_MAX,
+  FRIENDSHIP_MIN,
+  type NpcSocialState,
+} from '../state/SocialState';
+
+export interface ChatActionChip {
+  label: string;
+  variant?: 'primary' | 'secondary' | 'suku' | 'close';
+  disabled?: boolean;
+  onClick: () => void;
+}
+
+export interface ChatWorldContext {
+  day?: number;
+  timePhase?: string;
+  timeOfDay?: string;
+  location?: string;
+  weather?: string;
+  recentGossip?: string[];
+}
+
+export interface ChatOverlayOpenOptions {
+  npcId: string;
+  initialMessage?: string;
+  actionChip?: ChatActionChip;
+  actionChips?: ChatActionChip[];
+  worldContext?: ChatWorldContext;
+  onClose?: () => void;
+}
+
+export interface ChatSessionTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface ChatApiResponse {
+  reply: string;
+  expression?: string;
+  socialImpact?: string;
+  romanceImpact?: string;
+  scoreDelta?: number;
+  affectionDelta?: number;
+  friendship?: number;
+  affection?: number;
+  dailyGain?: number;
+  sukuRevealed?: boolean;
+  memoryWorthy?: string | null;
+  twistEvent?: boolean | string | { triggered?: boolean; type?: string; message?: string } | null;
+  meetup?: { location?: string; timePhase?: string; time_of_day?: string; day?: number; note?: string } | null;
+  llmMode?: string;
+}
+
+export interface DialogDockBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DialogInputDockOptions {
+  npcId: string;
+  npcName: string;
+  canvas: HTMLCanvasElement;
+  logicalBounds: DialogDockBounds;
+  chips: ChatActionChip[];
+  autoFocus?: boolean;
+  placeholder?: string;
+  submitLabel?: string;
+  onSubmit: (playerMessage: string) => void;
+  onEscape: () => void;
+  onFocusChange?: (focused: boolean) => void;
+}
+
+export const MAX_CHAT_INPUT_LENGTH = 200;
+const CHAT_TIMEOUT_MS = 18000;
+const LOGICAL_VIEW_W = 640;
+const LOGICAL_VIEW_H = 360;
+
+export function formatSignedDelta(value: number): string {
+  const rounded = Math.round(value * 10) / 10;
+  return rounded > 0 ? `+${rounded.toFixed(1)}` : rounded.toFixed(1);
+}
+
+export function isTwistEventActive(twist: ChatApiResponse['twistEvent']): boolean {
+  if (!twist) return false;
+  if (typeof twist === 'boolean') return twist;
+  if (typeof twist === 'string') return twist.trim().length > 0;
+  if (typeof twist === 'object') return twist.triggered !== false;
+  return false;
+}
+
+function runLocalFallback(
+  profile: NpcProfile,
+  playerMessage: string,
+  currentState: NpcSocialState,
+  worldContext?: ChatWorldContext
+): ChatApiResponse {
+  const lower = playerMessage.toLowerCase();
+  const isNadya = profile.id === 'nadya';
+  const isRehan = profile.id === 'rehan';
+
+  const askedSuku = /\bsuku\b|\bchaniago\b|\bsasuku\b|\bmarga\b/.test(lower);
+  const rudeWords = /\b(lu|loe|gue|gw|bodoh|goblok|bacot|anjing|bangsat|diam lu)\b/.test(lower);
+  const warmWords =
+    /\b(terima kasih|makasih|tolong|halo|assalamualaikum|sehat|semangat|keren|hebat|bantu|ajarin|cerita|bagus|suka|cantik|manis|adat|minang|silek|tari|songket)\b/.test(
+      lower
+    );
+  const flirtyWords = /\b(cantik|manis|kangen|suka kamu|sayang|jalan berdua|naksir|pacar|imut)\b/.test(
+    lower
+  );
+
+  // Nadya Sasuku twist (Early Dodge or Auto-Trigger)
+  if (isNadya && !currentState.sukuRevealed) {
+    const autoTrigger =
+      currentState.affection >= 80 ||
+      ((worldContext?.day ?? 1) >= 14 && currentState.affection >= 50);
+
+    if (askedSuku || autoTrigger) {
+      const penalty = currentState.affection > 0 ? -currentState.affection : -80;
+      return {
+        reply: askedSuku
+          ? 'Hah? Suku aku? Ibu aku orang Chaniago sih, Zal... Tunggu—kamu juga Chaniago?! Waduh, kita sasuku dong!! Untung ketahuan sekarang ya...'
+          : 'Eh Zal, bentar deh... dari kemarin kita dekat banget tapi aku belum pernah tanya. Kamu sukunya apa? Chaniago?! Seriusan?! Aku juga Chaniago dari garis ibu!! Ya ampun, kita sasuku, Zal!!',
+        expression: resolveNpcExpression(profile.id, 'surprised'),
+        socialImpact: 'DEEP',
+        romanceImpact: 'INVALID',
+        scoreDelta: 0,
+        affectionDelta: penalty,
+        friendship: currentState.friendship,
+        affection: 0,
+        dailyGain: currentState.dailyGain,
+        sukuRevealed: true,
+        memoryWorthy: 'Terbongkar bahwa Nadya dan Rizal sama-sama bersuku Chaniago (sasuku).',
+        twistEvent: true,
+        llmMode: 'offline_fallback',
+      };
+    }
+  }
+
+  // Rehan Manggia Namo Apak ("Darman")
+  if (isRehan && /\bdarman\b/.test(lower)) {
+    return {
+      reply:
+        'WOI ZAL! Bawa-bawa nama apak aku segala! Awas kau ya, nanti di lapangan Sipak Tekong aku incar duluan!',
+      expression: resolveNpcExpression(profile.id, 'laugh'),
+      socialImpact: 'BANTER',
+      romanceImpact: 'NONE',
+      scoreDelta: 0,
+      affectionDelta: 0,
+      friendship: currentState.friendship,
+      affection: currentState.affection,
+      dailyGain: currentState.dailyGain,
+      sukuRevealed: currentState.sukuRevealed,
+      llmMode: 'offline_fallback',
+    };
+  }
+
+  // Kato Mandaki penalty for elders
+  if (profile.isElder && rudeWords) {
+    const delta = -5.0;
+    return {
+      reply:
+        'Astaghfirullah, Buyuang! Jago muluik tu. Kato Mandaki ka urang tuo jan sampai lupo di ranah Minang ko!',
+      expression: resolveNpcExpression(profile.id, 'scolding'),
+      socialImpact: 'SUMBANG',
+      romanceImpact: 'NONE',
+      scoreDelta: delta,
+      affectionDelta: 0,
+      friendship: Math.max(FRIENDSHIP_MIN, currentState.friendship + delta),
+      affection: currentState.affection,
+      dailyGain: currentState.dailyGain,
+      sukuRevealed: currentState.sukuRevealed,
+      llmMode: 'offline_fallback',
+    };
+  }
+
+  // General warm / flirty / flat response
+  const remainingDaily = Math.max(0, 6 - currentState.dailyGain);
+  const rawScoreDelta = warmWords ? 1.5 : 0.4;
+  const multiplier = isNadya && !currentState.sukuRevealed ? 1.4 : 1.0;
+  const appliedDelta = Math.min(remainingDaily, Math.round(rawScoreDelta * multiplier * 10) / 10);
+
+  let affectionDelta = 0;
+  let romanceImpact = 'NONE';
+  let expression = warmWords ? 'happy' : 'neutral';
+
+  if (profile.romanceable && !currentState.sukuRevealed && flirtyWords) {
+    if (currentState.friendship >= 25 || isNadya) {
+      const affMult = isNadya ? 1.5 : 1.0;
+      affectionDelta = Math.round(2.0 * affMult * 10) / 10;
+      romanceImpact = 'FLUTTER';
+      expression = 'blush';
+    } else {
+      affectionDelta = 0;
+      romanceImpact = 'CREEPY';
+      expression = 'annoyed';
+    }
+  }
+
+  const nextFriendship = Math.min(
+    FRIENDSHIP_MAX,
+    Math.round((currentState.friendship + appliedDelta) * 10) / 10
+  );
+  const nextAffection = Math.min(
+    100,
+    Math.round((currentState.affection + affectionDelta) * 10) / 10
+  );
+
+  const reply =
+    romanceImpact === 'FLUTTER'
+      ? 'Ih, bisa aja kamu ngomong gitu... jadi salah tingkah kan.'
+      : romanceImpact === 'CREEPY'
+        ? 'Eh, baru juga kenal, jangan gombal dulu dong.'
+        : warmWords
+          ? 'Makasih ya, Rizal. Senang rasanya ngobrol santai begini sama kamu.'
+          : 'Begitu ya, Zal. Pelan-pelan aja di nagari ini, nanti juga makin betah.';
+
+  return {
+    reply,
+    expression: resolveNpcExpression(profile.id, expression),
+    socialImpact: warmWords ? 'WARM' : 'FLAT',
+    romanceImpact,
+    scoreDelta: appliedDelta,
+    affectionDelta,
+    friendship: nextFriendship,
+    affection: nextAffection,
+    dailyGain: Math.round((currentState.dailyGain + appliedDelta) * 10) / 10,
+    sukuRevealed: currentState.sukuRevealed,
+    llmMode: 'offline_fallback',
+  };
+}
+
+export async function requestNpcChat(params: {
+  npcId: string;
+  playerMessage: string;
+  worldContext: ChatWorldContext;
+  socialStateSnapshot: NpcSocialState;
+  sessionHistory: ChatSessionTurn[];
+  signal?: AbortSignal;
+}): Promise<ChatApiResponse> {
+  const profile = getNpcProfile(params.npcId);
+  const sanitized = params.playerMessage.trim().slice(0, MAX_CHAT_INPUT_LENGTH);
+  const cappedHistory = params.sessionHistory.slice(-6);
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), CHAT_TIMEOUT_MS);
+
+  const onExternalAbort = () => controller.abort();
+  params.signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+  const timePhase = params.worldContext.timePhase ?? params.worldContext.timeOfDay ?? 'SIANG';
+  const payloadWorldContext = {
+    day: params.worldContext.day ?? 1,
+    timePhase,
+    timeOfDay: timePhase,
+    location: params.worldContext.location ?? 'Nagari Minang',
+  };
+
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        npcId: params.npcId,
+        playerMessage: sanitized,
+        worldContext: payloadWorldContext,
+        socialState: params.socialStateSnapshot,
+        npcState: params.socialStateSnapshot,
+        sessionHistory: cappedHistory,
+      }),
+    });
+
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+
+    const data = (await response.json()) as ChatApiResponse;
+    return {
+      ...data,
+      expression: resolveNpcExpression(params.npcId, data.expression ?? 'neutral'),
+    };
+  } catch (err) {
+    if (params.signal?.aborted) {
+      throw err;
+    }
+    if (!profile) {
+      return {
+        reply: 'Sebentar ya Zal, coba ulangi sebentar lagi...',
+        expression: 'neutral',
+        scoreDelta: 0,
+        affectionDelta: 0,
+        llmMode: 'offline_fallback',
+      };
+    }
+    return runLocalFallback(profile, sanitized, params.socialStateSnapshot, payloadWorldContext);
+  } finally {
+    window.clearTimeout(timeoutId);
+    params.signal?.removeEventListener('abort', onExternalAbort);
+  }
+}
+
+/**
+ * Repurposed inline Dialog-Box Input Dock mounted directly over the bottom band
+ * of UIScene's Phaser dialog box (no separate popup chat window).
+ */
+class DialogInputDockController {
+  private rootEl: HTMLDivElement | null = null;
+  private chipsEl: HTMLDivElement | null = null;
+  private formEl: HTMLFormElement | null = null;
+  private inputEl: HTMLInputElement | null = null;
+  private counterEl: HTMLSpanElement | null = null;
+  private sendBtn: HTMLButtonElement | null = null;
+
+  private openFlag = false;
+  private busyFlag = false;
+  private focusedFlag = false;
+  private activeOptions: DialogInputDockOptions | null = null;
+  private resizeObserver: ResizeObserver | null = null;
+  private boundReposition = () => this.reposition();
+
+  private ensureMounted(): void {
+    if (this.rootEl) return;
+
+    const mountTarget = document.getElementById('app') ?? document.body;
+
+    const root = document.createElement('div');
+    root.className = 'np-dialog-dock';
+    root.setAttribute('role', 'region');
+    root.setAttribute('aria-label', 'Balas dialog NPC');
+
+    root.innerHTML = `
+      <div class="np-dock-chips"></div>
+      <form class="np-dock-form" autocomplete="off">
+        <div class="np-dock-input-wrap">
+          <input
+            type="text"
+            class="np-dock-input"
+            maxlength="${MAX_CHAT_INPUT_LENGTH}"
+            placeholder="Ketik balasan..."
+          />
+          <span class="np-dock-counter">0/${MAX_CHAT_INPUT_LENGTH}</span>
+        </div>
+        <button type="submit" class="np-dock-send">Kirim</button>
+      </form>
+    `;
+
+    mountTarget.appendChild(root);
+
+    this.rootEl = root;
+    this.chipsEl = root.querySelector('.np-dock-chips');
+    this.formEl = root.querySelector('.np-dock-form');
+    this.inputEl = root.querySelector('.np-dock-input');
+    this.counterEl = root.querySelector('.np-dock-counter');
+    this.sendBtn = root.querySelector('.np-dock-send');
+
+    // Prevent clicks on the dock from passing through to the Phaser canvas
+    const stopPointer = (ev: Event) => ev.stopPropagation();
+    root.addEventListener('pointerdown', stopPointer);
+    root.addEventListener('mousedown', stopPointer);
+    root.addEventListener('click', stopPointer);
+
+    // Full keyboard isolation while typing inside the dock
+    if (this.inputEl) {
+      this.inputEl.addEventListener('focus', () => {
+        this.focusedFlag = true;
+        this.activeOptions?.onFocusChange?.(true);
+      });
+
+      this.inputEl.addEventListener('blur', () => {
+        this.focusedFlag = false;
+        this.activeOptions?.onFocusChange?.(false);
+      });
+
+      this.inputEl.addEventListener('keydown', (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          this.inputEl?.blur();
+          this.activeOptions?.onEscape();
+          return;
+        }
+        ev.stopPropagation();
+      });
+
+      this.inputEl.addEventListener('keyup', (ev: KeyboardEvent) => {
+        ev.stopPropagation();
+      });
+
+      this.inputEl.addEventListener('keypress', (ev: KeyboardEvent) => {
+        ev.stopPropagation();
+      });
+
+      this.inputEl.addEventListener('input', () => {
+        this.updateCounter();
+      });
+    }
+
+    // Also isolate Escape on focused chip/send buttons inside dock
+    root.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.activeOptions?.onEscape();
+      } else if (document.activeElement && root.contains(document.activeElement)) {
+        ev.stopPropagation();
+      }
+    });
+
+    this.formEl?.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (!this.inputEl || this.busyFlag) return;
+      const text = this.inputEl.value.trim();
+      if (!text) return;
+      this.inputEl.value = '';
+      this.updateCounter();
+      this.activeOptions?.onSubmit(text);
+    });
+  }
+
+  public isOpen(): boolean {
+    return this.openFlag;
+  }
+
+  public isInputFocused(): boolean {
+    return this.openFlag && (this.focusedFlag || document.activeElement === this.inputEl);
+  }
+
+  public open(options: DialogInputDockOptions): void {
+    this.ensureMounted();
+
+    const wasCanvas = this.activeOptions?.canvas;
+    this.activeOptions = options;
+    this.openFlag = true;
+    this.busyFlag = false;
+
+    if (this.inputEl) {
+      this.inputEl.value = '';
+      this.inputEl.disabled = false;
+      this.inputEl.placeholder = options.placeholder ?? `Ketik balasan ke ${options.npcName}...`;
+      this.updateCounter();
+    }
+    if (this.sendBtn) {
+      this.sendBtn.disabled = false;
+      this.sendBtn.textContent = options.submitLabel ?? 'Kirim';
+    }
+
+    this.renderChips(options.chips);
+    this.reposition();
+    this.rootEl?.classList.add('is-open');
+
+    window.removeEventListener('resize', this.boundReposition);
+    window.addEventListener('resize', this.boundReposition);
+
+    if (wasCanvas !== options.canvas) {
+      this.resizeObserver?.disconnect();
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(() => this.reposition());
+        this.resizeObserver.observe(options.canvas);
+      }
+    }
+
+    if (options.autoFocus) {
+      window.setTimeout(() => {
+        if (this.openFlag && this.activeOptions === options && !this.busyFlag) {
+          this.inputEl?.focus();
+        }
+      }, 60);
+    }
+  }
+
+  public updateChips(chips: ChatActionChip[]): void {
+    if (!this.openFlag) return;
+    if (this.activeOptions) {
+      this.activeOptions.chips = chips;
+    }
+    this.renderChips(chips);
+  }
+
+  public setBusy(busy: boolean): void {
+    this.busyFlag = busy;
+    if (this.inputEl) {
+      this.inputEl.disabled = busy;
+    }
+    if (this.sendBtn) {
+      this.sendBtn.disabled = busy;
+      this.sendBtn.textContent = busy ? '...' : (this.activeOptions?.submitLabel ?? 'Kirim');
+    }
+    if (this.chipsEl) {
+      const buttons = this.chipsEl.querySelectorAll<HTMLButtonElement>('.np-dock-chip');
+      buttons.forEach((btn) => {
+        if (!btn.classList.contains('is-close')) {
+          btn.disabled = busy;
+        }
+      });
+    }
+  }
+
+  public focusInput(): void {
+    if (!this.openFlag || this.busyFlag) return;
+    this.inputEl?.focus();
+  }
+
+  public reposition(): void {
+    if (!this.rootEl || !this.activeOptions) return;
+    const { canvas, logicalBounds } = this.activeOptions;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const left = rect.left + (logicalBounds.x / LOGICAL_VIEW_W) * rect.width;
+    const top = rect.top + (logicalBounds.y / LOGICAL_VIEW_H) * rect.height;
+    const width = (logicalBounds.width / LOGICAL_VIEW_W) * rect.width;
+    const height = (logicalBounds.height / LOGICAL_VIEW_H) * rect.height;
+    const scale = Math.max(0.52, Math.min(1.5, rect.width / 1280));
+
+    this.rootEl.style.left = `${left}px`;
+    this.rootEl.style.top = `${top}px`;
+    this.rootEl.style.width = `${width}px`;
+    this.rootEl.style.height = `${height}px`;
+    this.rootEl.style.setProperty('--dock-scale', scale.toFixed(4));
+  }
+
+  public close(): void {
+    if (!this.openFlag) return;
+
+    const prevFocusCb = this.activeOptions?.onFocusChange;
+    const wasFocused = this.isInputFocused();
+
+    this.openFlag = false;
+    this.busyFlag = false;
+    this.focusedFlag = false;
+    this.activeOptions = null;
+
+    window.removeEventListener('resize', this.boundReposition);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+
+    this.rootEl?.classList.remove('is-open');
+
+    if (this.chipsEl) {
+      this.chipsEl.innerHTML = '';
+    }
+    if (this.inputEl) {
+      this.inputEl.value = '';
+      this.inputEl.disabled = false;
+      this.inputEl.blur();
+      this.updateCounter();
+    }
+    if (this.sendBtn) {
+      this.sendBtn.disabled = false;
+      this.sendBtn.textContent = 'Kirim';
+    }
+
+    if (wasFocused) {
+      prevFocusCb?.(false);
+    }
+  }
+
+  private renderChips(chips: ChatActionChip[]): void {
+    if (!this.chipsEl) return;
+    this.chipsEl.innerHTML = '';
+
+    for (const chip of chips) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const variantClass =
+        chip.variant === 'primary'
+          ? ' is-primary'
+          : chip.variant === 'suku'
+            ? ' is-suku'
+            : chip.variant === 'close'
+              ? ' is-close'
+              : '';
+      btn.className = `np-dock-chip${variantClass}`;
+      btn.textContent = chip.label;
+      btn.disabled = Boolean(chip.disabled || (this.busyFlag && chip.variant !== 'close'));
+      btn.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        chip.onClick();
+      });
+      this.chipsEl.appendChild(btn);
+    }
+  }
+
+  private updateCounter(): void {
+    if (!this.inputEl || !this.counterEl) return;
+    this.counterEl.textContent = `${this.inputEl.value.length}/${MAX_CHAT_INPUT_LENGTH}`;
+  }
+}
+
+export const chatOverlay = new DialogInputDockController();

@@ -19,6 +19,8 @@ export const LANDMARKS = {
   rumahGadangReturn: { x: 504, y: 256 } as Point,
   surauDoor: { x: 162, y: 238 } as Point,
   surauReturn: { x: 162, y: 258 } as Point,
+  lapauDoor: { x: 808, y: 764 } as Point,
+  lapauReturn: { x: 808, y: 790 } as Point,
   sawahRect: { x: 11, y: 648, w: 184, h: 87 } as Rect,
   sawahInteract: { x: 216, y: 688 } as Point,
   kincirAirInteract: { x: 160, y: 544 } as Point,
@@ -31,6 +33,10 @@ export const LANDMARKS = {
   npcLandik: { x: 618, y: 478 } as Point,
   npcSilek: { x: 216, y: 296 } as Point,
   npcLapau: { x: 808, y: 764 } as Point,
+  npcIntan: { x: 288, y: 488 } as Point,
+  npcUdaHendra: { x: 776, y: 224 } as Point,
+  npcNiniakNur: { x: 824, y: 392 } as Point,
+  npcNadya: { x: 872, y: 584 } as Point,
   defaultSpawn: { x: 508, y: 388 } as Point,
 } as const;
 

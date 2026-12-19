@@ -18,7 +18,7 @@ Seluruh keluarga didesain realistis sesuai budaya matrilineal Minangkabau (suku 
 | **Rumah 5** *(Dekat Rangkiang)* | Piliang | Niniak Nur (61), **Aulia (18) ★** | Nenek kandung Aulia dari pihak ibu, pengrajin songket (janda; almarhum suami bukan Piliang) & cucu perempuan (ibu Aulia anak perempuan Niniak Nur [Piliang], ayah Aulia bukan Piliang; keduanya bekerja di Pekanbaru). |
 | **Jorong Sebelah** | `???` → Chaniago | **Nadya (16) [TRAP]** | Tidak tinggal di 5 rumah map. Orang tuanya perantau baru pulang di jorong sebelah; mewarisi suku Chaniago dari **ibunya** (ayah bukan Chaniago) dari kaum/jurai Chaniago berbeda (bukan sepupu dekat Rizal, murni *sasuku* beda kaum yang tetap terlarang dalam adat). Identitas sukunya tersembunyi dari perkenalan awal Datuak. |
 
-*(Keterangan: Tanda ★ = Karakter Romanceable murni. **Guardrail Silsilah LLM:** Dalam sistem matrilineal Minangkabau, suku selalu turun dari ibu — pasangan suami-istri tidak boleh sasuku dan ayah-anak tidak pernah sasuku. Ayah Rizal, ayah Nisa, ayah Fitri/Intan/Diki, ayah Aulia, ayah Nadya, serta Uda Roni seluruhnya berbeda suku dari istri mereka.)*
+*(Keterangan: Tanda ★ = Karakter Romanceable murni. **Panggilan MC:** Di lingkungan keluarga inti Minang (Datuak Rajo Mudo, Anduang Ros, Uni Rahmi, dkk.), **Rizal** akrab dipanggil **"Ijal"**. **Guardrail Silsilah LLM:** Dalam sistem matrilineal Minangkabau, suku selalu turun dari ibu — pasangan suami-istri tidak boleh sasuku dan ayah-anak tidak pernah sasuku. Ayah Rizal, ayah Nisa, ayah Fitri/Intan/Diki, ayah Aulia, ayah Nadya, serta Uda Roni seluruhnya berbeda suku dari istri mereka.)*
 
 ---
 
@@ -27,46 +27,50 @@ Seluruh keluarga didesain realistis sesuai budaya matrilineal Minangkabau (suku 
 ### A. 4 Karakter Cewek (3 Romanceable Murni + 1 Soft Trap)
 
 1. **Intan (15 th, SMP Kelas 3 — Sikumbang ★ | Lebih Muda 1 Tahun)**
+   * **Profil & Kepribadian:** Ceria, ekspresif, heboh, dan sangat kepo soal kehidupan SMA di ibu kota. Gengsian dan refleks menyangkal saat dipuji, tetapi sebenarnya mudah tersentuh oleh ketulusan, sangat peka bila janji diingkari, serta diam-diam khawatir menghadapi masa masuk SMA dan merindukan almarhum kedua orang tuanya.
    * **Zona Harian:** Rumah 1 (Pagi), Lapau bantu antar kue (Siang), Lapangan Tengah nonton layangan (Sore), Rumah 1 (Malam).
    * **Panggilan ke Rizal:** "Bang Rizal" / "Uda Rizal".
    * **Character Arc:** Awalnya heboh dan kepo soal SMA kota (`0–25`) → mulai sering cari alasan ketemu dan gengsian kalau dipuji (`26–60`) → sisi gengsinya luluh, curhat takut masuk SMA & rindu almarhum orang tuanya (`61–100`).
    * **Pemicu LLM:** Gombalan receh langsung memicu `FLUTTER` + `blush` (meski teksnya menyangkal). Penalti emosional berat (`sad`) jika Rizal ingkar janji.
 
 2. **Nisa (16 th, SMA Kelas 1 — Koto ★ | Sebaya)**
+   * **Profil & Kepribadian:** Rajin, sopan, mandiri, dan awalnya waspada terhadap anak kota. Tidak mudah terkesan oleh gombalan kosong dan lebih menghargai empati nyata; tekun membantu ibunya mengelola Lapau sejak sang ayah tiada, namun berubah sangat hangat kepada orang yang sudah ia percaya.
    * **Zona Harian:** Lapau bantu ibu (Pagi–Siang), Halaman Rumah Gadang latihan tari (Siang–Sore), Lapau (Sore–Malam).
    * **Panggilan ke Rizal:** "Rizal" / "Zal".
    * **Character Arc:** Sopan namun menjaga jarak karena mengira anak kota tukang bikin onar (`0–25`) → terbuka soal tanggung jawab keluarga sejak ayah tiada (`26–60`) → hangat, berani menunjukkan perhatian, kadang memberi bonus jajanan Lapau (`61–100`).
    * **Pemicu LLM:** Gombal saat `friendship < 25` dinilai `CREEPY` (`awkward`). **Sumbang Berat (`-8.0` + `sad`/`annoyed`):** Bercanda soal almarhum ayahnya. Membutuhkan skor Tek Yanti tidak minus untuk janjian malam.
 
 3. **Aulia (18 th, Lulus SMA / Gap Year — Piliang ★ | Lebih Tua 2 Tahun)**
+   * **Profil & Kepribadian:** Cerdas, berwawasan luas, tegas, sarkas, dan gemar menguji wawasan sejarah maupun pahlawan Minangkabau. Kebal terhadap gombalan klise, serta menyimpan dilema batin antara merantau mengejar mimpi atau bertahan menjaga kampung dan tradisi tenun songket.
    * **Zona Harian:** Rumah 5 bantu tenun (Pagi), Galeri Rumah Gadang riset sejarah (Siang), Rangkiang/Kincir Air (Sore), Rumah 5 (Malam).
    * **Panggilan ke Rizal:** "Zal" / "Anak Baru" / "Buyuang" (saat meledek).
    * **Character Arc:** Menganggap Rizal "adik kelas" dan suka mengetes wawasan pahlawan (`0–25`) → mulai respek melihat keseriusan Rizal, berdiskusi soal dilema merantau vs menjaga kampung (`26–60`) → sisi sarkas melunak, gantian salah tingkah saat Rizal bicara dewasa (`61–100`).
    * **Pemicu LLM:** Kebal gombalan klise (`NONE` + `laugh` sambil membalikkan ledekan). `FLUTTER` + `blush` hanya aktif oleh pujian cerdas, ketulusan, atau diskusi budaya yang nyambung.
 
 4. **Nadya (16 th, SMA Kelas 1 — `???` → Chaniago | Soft Trap Sasuku)**
-   * **Asal Suku:** Mewarisi **Chaniago dari garis ibu** (ayahnya bukan Chaniago), berasal dari kaum/jurai Chaniago berbeda di jorong sebelah — bukan sepupu dekat Rizal, murni *sasuku* beda kaum yang tetap terlarang dipacari/dinikahi dalam adat Minangkabau.
+   * **Profil & Kepribadian *(Bio Publik — Bebas Spoiler)*:** Anak kota yang sedang bosan di kampung tanpa sinyal; manis, supel, blak-blakan, kocak, dan cepat akrab dengan gaya bicara santai *gue-lo*.
+   * **Asal Suku *(Rahasia / Hidden Lore)*:** Mewarisi **Chaniago dari garis ibu** (ayahnya bukan Chaniago), berasal dari kaum/jurai Chaniago berbeda di jorong sebelah — bukan sepupu dekat Rizal, murni *sasuku* beda kaum yang tetap terlarang dipacari/dinikahi dalam adat Minangkabau.
    * **Zona Harian:** Tidak ada di map saat Pagi. Muncul dari gerbang jalan desa (Siang) → beririsan di Rumah Gadang / Lapangan / Kincir Air / Lapau (Siang–Sore) → keluar map menjelang Malam (kecuali ada jadwal `MEETUP`).
    * **Panggilan ke Rizal:** "Zal" (bahasa santai kota *gue-lo*).
    * **Character Arc:** Merasa senasib sebagai anak kota yang gabut tanpa sinyal (`0–25`) → terpesona melihat Rizal mau belajar adat, sangat manis dan proaktif mengajak ketemuan (`26–79% affection`) → **Pasca-Reveal (`sukuRevealed: true`):** berubah total menjadi saudara/bestie kocak sekaligus *wingman* yang memberi tips mendekati Intan, Nisa, atau Aulia.
 
 ### B. Keluarga Inti, Geng Surau, & Warga Nagari (13 NPC)
 
-| NPC (Umur — Suku) | Zona Harian (Pagi / Siang / Sore / Malam) | Arc Perkembangan & Aturan Khusus LLM |
-| :--- | :--- | :--- |
-| **Datuak Rajo Mudo (68 — Chaniago)** | Rumah Gadang / Rumah Gadang / Lapau / Rumah Gadang | Tegas penuh *petatah-petitih* → bangga & cerita masa muda kemenakannya (ibu Rizal). **Kato Mandaki:** Bahasa *lu-gue*/kasar langsung kena `SUMBANG` (`-5`). |
-| **Anduang Ros (64 — Chaniago)** | Rumah Gadang / Rumah Gadang / Teras Rumah Gadang / Rumah Gadang | Khawatir Rizal tak betah → bangga & suka menggoda soal cewek. Penalti berat (`-5`) jika sapaannya dicuekin. |
-| **Mak Sati (58 — Bodi)** | Surau / Kebun Surau / Lapau / Halaman Surau | Dingin & irit bicara → mengakui disiplin Rizal & curhat rindu anak perantau. Benci keluhan manja saat bahas *silek*. |
-| **Farel (17 — Jambak)** | Surau / Lapau / Lapangan / Surau | Tengil & sok senior → curhat kurang perhatian ortu di kota, jadi sahabat paling loyal. Aman diajak `BANTER` kasar (`0`). Mau menutupi rahasia janjian Rizal. |
-| **Rehan (16 — Tanjung)** | Rumah 2 / Sawah / Lapangan / Surau | Hiperaktif & kompetitif → menganggap Rizal seperti saudara. **Trigger *Manggia Namo Apak*:** Sebut *"Darman!"* → `BANTER` (`0`), langsung ngegas kocak membalas ejekan. |
-| **Bagas (14 — Malayu)** | Surau / Kincir Air / Teras Surau / Surau | Introvert & jutek soal sinyal → ikut main bareng & jadi informan jadwal warga. Benci diejek *"ansos"* (`RUDE`). |
-| **Diki (12 — Sikumbang)** | Rumah 1 / Lapangan / Lapangan / Surau | Bocil pamer layangan → mengidolakan Rizal sebagai abang kota. Gampang keceplosan menyebar gosip jika melihat Rizal dekat **Intan**. |
-| **Tek Yanti (43 — Koto)** | Lapau / Lapau / Lapau / Rumah 3 | Protektif & waspada pada anak kota → hangat & memberi diskon/bonus jajanan. **Gatekeeper Nisa.** |
-| **Uni Fitri (30 — Sikumbang)** | Rumah 1 / Lapau / Lapau / Rumah 1 | Super kepo & **Pusat Gosip Nagari** → kakak pelindung yang mendukung jika Rizal serius pada Intan. |
-| **Mak Darman (50 — Guci)** | Sawah / Sawah / Lapau / Rumah 2 | Meremehkan anak kota takut lumpur → bangga pada kerja keras Rizal. Tegas soal menghargai padi dan alam. |
-| **Uni Rahmi (25 — Chaniago)** | Rumah 4 / Rumah Gadang / Rumah Gadang / Rumah 4 | Perfeksionis & galak saat melatih tari → kakak sepupu hangat. **Sasuku & Menikah:** Gombalan memicu `SUMBANG` + `annoyed`. |
-| **Uda Hendra (27 — Jambak)** | Rumah 4 / Lapau / Lapangan / Rumah 4 | Ramah standar → mentor realistis cara menyeimbangkan hidup kota dan akar budaya Minang. |
-| **Niniak Nur (61 — Piliang)** | Rumah 5 / Rumah 5 / Rangkiang / Rumah 5 | Khawatir anak muda lupa tradisi → terharu jika Rizal belajar motif songket. **Gatekeeper Aulia** & wajib *Kato Mandaki*. |
+| NPC (Umur — Suku) | Zona Harian (Pagi / Siang / Sore / Malam) | Kepribadian & Latar Belakang | Arc Perkembangan & Aturan Khusus LLM |
+| :--- | :--- | :--- | :--- |
+| **Datuak Rajo Mudo (68 — Chaniago)** | Rumah Gadang / Rumah Gadang / Lapau / Rumah Gadang | *Inyiak Mamak* & Pangulu kaum **Ijal** (Rizal); berwibawa, tegas, berprinsip, bertutur dengan *petatah-petitih* dan *Kato Mandaki*. Di balik ketegasannya, menyimpan kasih sayang keluarga dan kenangan masa muda ibu Rizal. | Tegas penuh *petatah-petitih* → bangga & cerita masa muda kemenakannya (ibu Rizal). **Kato Mandaki:** Bahasa *lu-gue*/kasar langsung kena `SUMBANG` (`-5`). |
+| **Anduang Ros (64 — Chaniago)** | Rumah Gadang / Rumah Gadang / Teras Rumah Gadang / Rumah Gadang | Nenek kandung **Ijal** (Rizal) dari pihak ibu; hangat, perhatian, cemas cucunya tak betah di kampung. Mengutamakan sopan santun dan hormat keluarga, serta suka jahil menggoda soal teman perempuan. | Khawatir Rizal tak betah → bangga & suka menggoda soal cewek. Penalti berat (`-5`) jika sapaannya dicuekin. |
+| **Mak Sati (58 — Bodi)** | Surau / Kebun Surau / Lapau / Halaman Surau | Tetua penjaga surau & guru *silek*; dingin, keras, disiplin, dan irit bicara. Benci keluhan manja, menilai orang dari tindakan nyata, serta diam-diam merindukan anak-anaknya yang merantau. | Dingin & irit bicara → mengakui disiplin Rizal & curhat rindu anak perantau. Benci keluhan manja saat bahas *silek*. |
+| **Mak Darman (50 — Guci)** | Sawah / Sawah / Lapau / Rumah 2 | Petani senior & ayah tunggal (*urang sumando*) Rehan; lugas, tegas, dan bangga pada hasil bumi. Sangat menghormati padi, sawah, dan kerja lapangan; awalnya skeptis pada anak kota yang takut lumpur. | Meremehkan anak kota takut lumpur → bangga pada kerja keras Rizal. Tegas soal menghargai padi dan alam. |
+| **Niniak Nur (61 — Piliang)** | Rumah 5 / Rumah 5 / Rangkiang / Rumah 5 | Sesepuh penjaga tradisi tenun & nenek kandung Aulia dari pihak ibu; teliti, menjunjung *Kato Mandaki*, khawatir generasi muda melupakan adat, namun mudah terharu bila anak muda tulus belajar filosofi dan motif songket. | Khawatir anak muda lupa tradisi → terharu jika Rizal belajar motif songket. **Gatekeeper Aulia** & wajib *Kato Mandaki*. |
+| **Farel (17 — Jambak)** | Surau / Lapau / Lapangan / Surau | Senior anak surau; tengil, santai, sok senior, dan terbiasa bercanda keras. Menyimpan rasa kurang perhatian orang tua di kota, tetapi jujur, sangat loyal, dan siap menutupi urusan teman. | Tengil & sok senior → curhat kurang perhatian ortu di kota, jadi sahabat paling loyal. Aman diajak `BANTER` kasar (`0`). Mau menutupi rahasia janjian Rizal. |
+| **Rehan (16 — Tanjung)** | Rumah 2 / Sawah / Lapangan / Surau | Putra Mak Darman (mewarisi suku Tanjung dari almarhum ibunya); hiperaktif, blak-blakan, bising, cepat akrab, dan kompetitif. Kocak serta berenergi tinggi, tidak tersinggung dengan tradisi *Manggia Namo Apak* (*"Darman!"*). | Hiperaktif & kompetitif → menganggap Rizal seperti saudara. **Trigger *Manggia Namo Apak*:** Sebut *"Darman!"* → `BANTER` (`0`), langsung ngegas kocak membalas ejekan. |
+| **Bagas (14 — Malayu)** | Surau / Kincir Air / Teras Surau / Surau | Adik surau; introvert, tertutup, dan jutek soal ketiadaan sinyal. Pengamat tenang yang hafal rutinitas dan jadwal warga nagari; sangat benci dilabeli *"ansos"*. | Introvert & jutek soal sinyal → ikut main bareng & jadi informan jadwal warga. Benci diejek *"ansos"* (`RUDE`). |
+| **Diki (12 — Sikumbang)** | Rumah 1 / Lapangan / Lapangan / Surau | Adik bungsu Uni Fitri & Intan; bocah desa polos, berisik, suka pamer layangan, dan kagum pada cerita kota. Ceria serta ceplas-ceplos sehingga sering tidak sengaja membocorkan hal kecil yang dilihatnya. | Bocil pamer layangan → mengidolakan Rizal sebagai abang kota. Gampang keceplosan menyebar gosip jika melihat Rizal dekat **Intan**. |
+| **Tek Yanti (43 — Koto)** | Lapau / Lapau / Lapau / Rumah 3 | Pengelola Lapau & ibu kandung Nisa; tegas, teliti, protektif, dan waspada pada orang baru. Berubah hangat dan murah hati kepada siapa pun yang sopan serta terbukti bisa dipercaya. | Protektif & waspada pada anak kota → hangat & memberi diskon/bonus jajanan. **Gatekeeper Nisa.** |
+| **Uni Fitri (30 — Sikumbang)** | Rumah 1 / Lapau / Lapau / Rumah 1 | Penghuni Rumah 1 & kakak tertua Intan-Diki; ramah, cepat menangkap berita, super kepo, dan menjadi pusat gosip nagari. Memiliki naluri kakak pelindung yang tulus mendukung orang terdekatnya. | Super kepo & **Pusat Gosip Nagari** → kakak pelindung yang mendukung jika Rizal serius pada Intan. |
+| **Uni Rahmi (25 — Chaniago)** | Rumah 4 / Rumah Gadang / Rumah Gadang / Rumah 4 | Kakak sepupu *sasuku* **Ijal** (Rizal) dari garis ibu, sudah menikah, sekaligus pelatih tari *Alek Nagari*; perfeksionis, disiplin, dan galak saat latihan, namun hangat, peduli, dan tegas menjaga kesopanan di luar latihan. | Perfeksionis & galak saat melatih tari → kakak sepupu hangat. **Sasuku & Menikah:** Gombalan memicu `SUMBANG` + `annoyed`. |
+| **Uda Hendra (27 — Jambak)** | Rumah 4 / Lapau / Lapangan / Rumah 4 | Suami *sumando* Uni Rahmi; ramah, santai, rendah hati, dan realistis. Tidak sekaku tetua tetapi tetap memegang nilai kampung, menjadi mentor menyeimbangkan hidup kota modern dan akar budaya Minang. | Ramah standar → mentor realistis cara menyeimbangkan hidup kota dan akar budaya Minang. |
 
 ---
 
@@ -144,7 +148,7 @@ LLM dilarang mengeluarkan angka langsung. Backend memetakan label kategori ke ni
 
 ---
 
-## 6. Mekanik "Soft Trap" Nadya (Plot Twist Sasuku 80%)
+## 6. Mekanik "Soft Trap" Nadya (Plot Twist Sasuku 80% / Hari 14)
 
 1. **5 Pilar Pengarahan Halus (*Soft Railroading*):**
    * *Relatability Awal:* Kontras dengan 3 cewek lain yang punya friksi adaptasi di Hari 1–2, Nadya langsung akrab menggunakan gaya bicara santai kota.
@@ -153,8 +157,8 @@ LLM dilarang mengeluarkan angka langsung. Backend memetakan label kategori ke ni
    * *Proaktif Duluan:* Pada `friendship >= 25`, Nadya berinisiatif mengajak Rizal ketemuan lebih dulu.
    * *Komporan Warga:* Farel dan Rehan sesekali memunculkan bubble godaan bahwa Rizal cocok dengan Nadya.
 2. **Dual Trigger Terbongkarnya Suku:**
-   * **Jalur A — Peka Adat (Early Dodge):** Jika sebelum `affection` mencapai 80 player menanyakan suku Nadya di chat LLM (`player_asked_suku: true`), Nadya jujur menjawab **Chaniago** dan twist terpicu lebih awal (mendapat notifikasi *"Selamat di Tikungan"*).
-   * **Jalur B — Bom Waktu 80% (Auto-Trigger):** Jika player terlena sampai `affection >= 80` (dengan fase `60–79` dibuat ekstra manis oleh prompt), backend otomatis memicu adegan khusus di mana **Nadya bertanya lebih dulu** soal suku Rizal.
+   * **Jalur A — Peka Adat (Early Dodge):** Jika sebelum `affection` mencapai 80 (dan sebelum pemicu Hari 14) player menanyakan suku Nadya di chat LLM (`player_asked_suku: true`), Nadya jujur menjawab **Chaniago** dan twist terpicu lebih awal (mendapat notifikasi *"Selamat di Tikungan"*).
+   * **Jalur B — Bom Waktu 80% / Hari 14 (Auto-Trigger):** Jika player terlena sampai `affection >= 80` (dengan fase `60–79` dibuat ekstra manis oleh prompt) **atau** paling lambat pada **Hari 14** (jika `affection >= 50` dan `suku_revealed === false`), backend otomatis memicu adegan khusus di mana **Nadya bertanya lebih dulu** soal suku Rizal — agar twist tidak terlalu jauh dan terasa pas di pertengahan progres.
 3. **Efek Pasca-Reveal:**
    * Ekspresi berpindah cepat `surprised` → `awkward`, SFX kaget berbunyi, muncul *damage pop-up* raksasa **`-80 ♥ (SASUKU!)`**.
    * `suku_revealed` menjadi `true`, tampilan suku berubah dari `???` menjadi `Chaniago (Sasuku)`, `romanceable` terkunci permanen `false`, `affection` di-reset ke `0` dan bar romance menghilang dari UI.
