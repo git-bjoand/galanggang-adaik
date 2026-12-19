@@ -48,6 +48,7 @@ export class PacuKabauScene extends Phaser.Scene {
   private elapsedSec = 0;
   private cameraX = 0;
   private lastBuffaloSfxAt = 0;
+  private lastBotWhipAt = -10;
 
   private playerPlacement = 3;
   private stateCommitted = false;
@@ -70,6 +71,7 @@ export class PacuKabauScene extends Phaser.Scene {
     this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
+    audioEngine.startBgm('pacu');
     this.game.events.emit('ui:set-hud-visible', false);
 
     this.backdropGraphics = this.add.graphics().setDepth(0);
@@ -92,6 +94,7 @@ export class PacuKabauScene extends Phaser.Scene {
     this.elapsedSec = 0;
     this.cameraX = 0;
     this.lastBuffaloSfxAt = 0;
+    this.lastBotWhipAt = -10;
     this.playerPlacement = 3;
     this.stateCommitted = false;
     this.resultWon = false;
@@ -363,10 +366,14 @@ export class PacuKabauScene extends Phaser.Scene {
     player.velocity = Math.min(MAX_VELOCITY, player.velocity + PLAYER_BOOST);
     this.spawnMudSplash(player.sprite.x - 22, player.laneY + 12, 5);
 
-    const now = this.time.now;
-    if (now - this.lastBuffaloSfxAt > 240) {
-      audioEngine.sfxBuffalo();
-      this.lastBuffaloSfxAt = now;
+    // Whip crack on every player tap (mp3, pooled so spam overlaps cleanly).
+    // Falls back to the synth buffalo grunt only if the mp3 cannot play.
+    if (!audioEngine.playSfxFile('whip')) {
+      const now = this.time.now;
+      if (now - this.lastBuffaloSfxAt > 240) {
+        audioEngine.sfxBuffalo();
+        this.lastBuffaloSfxAt = now;
+      }
     }
 
     // Visual gallop punch
@@ -630,6 +637,11 @@ export class PacuKabauScene extends Phaser.Scene {
           r.velocity = Math.min(MAX_VELOCITY * 0.85, r.velocity + 74);
           if (r.sprite.x > -20 && r.sprite.x < VIEW_W + 20) {
             this.spawnMudSplash(r.sprite.x - 20, r.laneY + 12, 2);
+            // Bot whip crack — quieter and rate-limited so two bots don't flood the mix
+            if (this.elapsedSec >= this.lastBotWhipAt + 0.35) {
+              this.lastBotWhipAt = this.elapsedSec;
+              audioEngine.playSfxFile('whip', 0.35);
+            }
           }
         }
       }
@@ -771,6 +783,7 @@ export class PacuKabauScene extends Phaser.Scene {
       : `Pacu Kabau selesai di posisi #${this.playerPlacement} (${cleanSec} dtk).`;
 
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'pacu_kabau',
@@ -783,6 +796,7 @@ export class PacuKabauScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
+    audioEngine.startBgm('nagari');
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();
