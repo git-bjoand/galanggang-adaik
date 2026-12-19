@@ -27,3 +27,7 @@ __pycache__/
 # Temporary / Backup files
 *.tmp
 *.bak
+
+# Large raw art sources (processed assets live in public/assets/)
+pacuKabau.png
+assets/character/*/ingame/*.png
