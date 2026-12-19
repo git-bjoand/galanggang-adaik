@@ -22,6 +22,7 @@ import {
   extractWaypoints,
 } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
+import { DIALOGUES, type DialogLine } from '../data/dialogues';
 import {
   AIUpdateResult,
   SipakRole,
@@ -782,6 +783,7 @@ export class OutdoorScene extends Phaser.Scene {
           npcId: 'tek_yanti',
           npcExpression: 'happy',
           text: 'Singgah makan, Nak! Beli Makanan Lapau (Nasi Kapau hangat, +35 Stamina) seharga Rp 500?',
+          lines: DIALOGUES.lapau.lines,
           confirmLabel: 'Beli Rp 500',
           onConfirm: () => {
             if (gameState.spendMoney(500)) {
@@ -816,7 +818,8 @@ export class OutdoorScene extends Phaser.Scene {
           'rehan',
           'happy',
           'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
-          'Main!'
+          'Main!',
+          DIALOGUES.npc_sipak.lines
         ),
     });
 
@@ -836,7 +839,8 @@ export class OutdoorScene extends Phaser.Scene {
           'uni_rahmi',
           'teaching',
           'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
-          'Menari!'
+          'Menari!',
+          DIALOGUES.npc_tari.lines
         ),
     });
 
@@ -856,7 +860,8 @@ export class OutdoorScene extends Phaser.Scene {
           'mak_darman',
           'happy',
           'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
-          'Balap!'
+          'Balap!',
+          DIALOGUES.npc_pacu.lines
         ),
     });
 
@@ -876,7 +881,8 @@ export class OutdoorScene extends Phaser.Scene {
           'diki',
           'happy',
           'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
-          'Adu Layangan!'
+          'Adu Layangan!',
+          DIALOGUES.npc_landik.lines
         ),
     });
 
@@ -896,7 +902,8 @@ export class OutdoorScene extends Phaser.Scene {
           'mak_sati',
           'neutral',
           'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
-          'Berlatih!'
+          'Berlatih!',
+          DIALOGUES.npc_silek.lines
         ),
     });
   }
@@ -908,7 +915,8 @@ export class OutdoorScene extends Phaser.Scene {
     npcId: CharacterId,
     npcExpression: string,
     readyText: string,
-    confirmLabel: string
+    confirmLabel: string,
+    lines?: DialogLine[]
   ): void {
     audioEngine.sfxInteract();
     const check = canStartActivity(activityId, gameState);
@@ -927,6 +935,7 @@ export class OutdoorScene extends Phaser.Scene {
       npcId,
       npcExpression,
       text: readyText,
+      lines,
       confirmLabel,
       onConfirm: () => this.launchMiniGame(sceneKey),
     });
@@ -1976,9 +1985,27 @@ export class OutdoorScene extends Phaser.Scene {
     this.cleanupSipakMatch(true);
 
     const rewardLine = rewardRp > 0 ? ` Hadiah: +Rp ${rewardRp.toLocaleString('id-ID')}.` : '';
+    const endLines = playerWon
+      ? [
+          { speaker: 'Rehan', expression: 'surprised', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
+          { speaker: 'Rizal', expression: 'confident', text: 'Alhamdulillah! Kerja sama kita lumayan rapi tadi.' },
+          { speaker: 'Rehan', expression: 'happy', text: 'Memang! Aku sudah bilang, kau bukan anak kota yang gampang kalah.' },
+          { speaker: 'Rizal', expression: 'laugh', text: 'Lain kali kita main lagi. Tapi jangan sampai aku kalah telak.' },
+          { speaker: 'Rehan', expression: 'laugh', text: 'Siap! Tapi jangan salahkan aku kalau kalengnya roboh duluan lagi.' },
+        ]
+      : [
+          { speaker: 'Rehan', expression: 'sigh', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
+          { speaker: 'Rizal', expression: 'sigh', text: 'Hampir saja, Rehan. Lemparanku masih meleset dari kaleng.' },
+          { speaker: 'Rehan', expression: 'thinking', text: 'Tenang, Zal. Pegangan sendalmu kurang stabil, itu saja.' },
+          { speaker: 'Rizal', expression: 'thinking', text: 'Besok aku latihan lagi sebelum main.' },
+          { speaker: 'Rehan', expression: 'happy', text: 'Bagus! Aku tunggu tantanganmu, jangan sampai lupa!' },
+        ];
     this.game.events.emit('ui:dialog', {
       speaker: playerWon ? 'Menang Sipak Tekong!' : 'Sipak Tekong Selesai',
+      npcId: 'rehan',
+      npcExpression: playerWon ? 'happy' : 'sigh',
       text: `${reason} Skor akhir: ${finalScore}.${rewardLine}`,
+      lines: endLines,
     });
   }
 
