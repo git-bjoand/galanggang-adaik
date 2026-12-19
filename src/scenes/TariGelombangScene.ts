@@ -109,6 +109,7 @@ export class TariGelombangScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
     audioEngine.stopBgm();
@@ -285,14 +286,17 @@ export class TariGelombangScene extends Phaser.Scene {
     shadowG.fillEllipse(196, 308, 60, 16);
     shadowG.fillEllipse(296, 298, 48, 14);
 
-    // Companion dancers (left and right)
+    // Companion dancers (left: Uni Rahmi, right: Nisa)
     const companionPositions = [
-      { x: 96, y: 264 },
-      { x: 296, y: 264 },
+      { x: 96, y: 264, key: 'uni_rahmi' },
+      { x: 296, y: 264, key: 'nisa' },
     ];
     for (const pos of companionPositions) {
-      if (this.textures.exists('npc-tari')) {
-        const sp = this.add.sprite(pos.x, pos.y, 'npc-tari').setScale(2.15).setOrigin(0.5, 0.72);
+      if (this.textures.exists(pos.key)) {
+        const sp = this.add.sprite(pos.x, pos.y, pos.key, 24).setScale(2.15).setOrigin(0.5, 0.72);
+        if (this.anims.exists(`${pos.key}-idle`)) {
+          sp.anims.play(`${pos.key}-idle`, true);
+        }
         this.companionSprites.push(sp);
       } else {
         const rect = this.add.rectangle(pos.x, pos.y, 28, 46, 0xd9a441);
@@ -674,14 +678,12 @@ export class TariGelombangScene extends Phaser.Scene {
           break;
       }
 
-      if (sp instanceof Phaser.GameObjects.Sprite && isPlayer && this.textures.exists('rizal')) {
-        // Actual rizal-sheet.png rows: 0=down, 6=up, 12=left, 18=right
-        const frameCount = sp.texture.frameTotal;
+      if (sp instanceof Phaser.GameObjects.Sprite && sp.texture.frameTotal >= 24) {
+        // Character sheets (6x5): 0=down, 6=up, 12=left, 18=right, 24..29=idle
+        sp.anims.stop();
         const desiredFrame =
           pose === 'LEFT' ? 12 : pose === 'RIGHT' ? 18 : 0;
-        if (desiredFrame < frameCount) {
-          sp.setFrame(desiredFrame);
-        }
+        sp.setFrame(desiredFrame);
       }
 
       sp.setPosition(baseX + dx, baseY + dy);

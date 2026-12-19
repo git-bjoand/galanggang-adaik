@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { generateProceduralAssets } from '../graphics/ProceduralAssets';
+import { CHARACTER_IDS } from '../data/characters';
 
 export class PreloadScene extends Phaser.Scene {
   constructor() {
@@ -7,7 +8,9 @@ export class PreloadScene extends Phaser.Scene {
   }
 
   preload(): void {
-    const { width, height } = this.cameras.main;
+    this.cameras.main.setZoom(2).centerOn(320, 180);
+    const width = 640;
+    const height = 360;
     this.cameras.main.setBackgroundColor('#16100e');
 
     this.add
@@ -47,15 +50,13 @@ export class PreloadScene extends Phaser.Scene {
       statusText.setText(`Memuat aset... ${Math.round(value * 100)}%`);
     });
 
-    this.load.image('outdoor-map', 'assets/outdoor-map.jpg');
-    this.load.spritesheet('rizal', 'assets/rizal-sheet.png', {
-      frameWidth: 32,
-      frameHeight: 48,
-    });
-    this.load.spritesheet('npc-pacu', 'assets/npc-pacu-sheet.png', {
-      frameWidth: 32,
-      frameHeight: 48,
-    });
+    this.load.image('outdoor-map', 'assets/outdoor-map.png');
+    for (const id of CHARACTER_IDS) {
+      this.load.spritesheet(id, `assets/characters/${id}-sheet.png`, {
+        frameWidth: 32,
+        frameHeight: 48,
+      });
+    }
     this.load.spritesheet('flag-indo', 'assets/anim/flag-indo.png', {
       frameWidth: 44,
       frameHeight: 52,
@@ -89,7 +90,7 @@ export class PreloadScene extends Phaser.Scene {
 
   create(): void {
     generateProceduralAssets(this);
-    this.createRizalAnimations();
+    this.createCharacterAnimations();
     this.createWorldAnimations();
 
     this.scene.start('OutdoorScene');
@@ -125,38 +126,54 @@ export class PreloadScene extends Phaser.Scene {
     }
   }
 
-  private createRizalAnimations(): void {
-    // rizal-sheet.png is 6x4 of 32x48:
-    // Row 0 (0..5): Down, Row 1 (6..11): Up, Row 2 (12..17): Left, Row 3 (18..23): Right
-    const dirs: Array<{ name: string; row: number }> = [
+  private createCharacterAnimations(): void {
+    // Each character sheet is 6x5 of 32x48:
+    // Row 0 (0..5): Walk Down, Row 1 (6..11): Walk Up,
+    // Row 2 (12..17): Walk Left, Row 3 (18..23): Walk Right,
+    // Row 4 (24..29): Idle (6 frames)
+    const walkDirs: Array<{ name: string; row: number }> = [
       { name: 'down', row: 0 },
       { name: 'up', row: 1 },
       { name: 'left', row: 2 },
       { name: 'right', row: 3 },
     ];
 
-    for (const { name, row } of dirs) {
-      const start = row * 6;
-      const end = start + 5;
-      const walkKey = `rizal-walk-${name}`;
-      const idleKey = `rizal-idle-${name}`;
+    for (const id of CHARACTER_IDS) {
+      for (const { name, row } of walkDirs) {
+        const start = row * 6;
+        const end = start + 5;
+        const walkKey = `${id}-walk-${name}`;
+        if (!this.anims.exists(walkKey)) {
+          this.anims.create({
+            key: walkKey,
+            frames: this.anims.generateFrameNumbers(id, { start, end }),
+            frameRate: 9,
+            repeat: -1,
+          });
+        }
 
-      if (!this.anims.exists(walkKey)) {
-        this.anims.create({
-          key: walkKey,
-          frames: this.anims.generateFrameNumbers('rizal', { start, end }),
-          frameRate: 9,
-          repeat: -1,
-        });
+        if (name !== 'down') {
+          const idleDirKey = `${id}-idle-${name}`;
+          if (!this.anims.exists(idleDirKey)) {
+            this.anims.create({
+              key: idleDirKey,
+              frames: [{ key: id, frame: start }],
+              frameRate: 1,
+              repeat: 0,
+            });
+          }
+        }
       }
 
-      if (!this.anims.exists(idleKey)) {
-        this.anims.create({
-          key: idleKey,
-          frames: [{ key: 'rizal', frame: start }],
-          frameRate: 1,
-          repeat: 0,
-        });
+      for (const idleKey of [`${id}-idle`, `${id}-idle-down`]) {
+        if (!this.anims.exists(idleKey)) {
+          this.anims.create({
+            key: idleKey,
+            frames: this.anims.generateFrameNumbers(id, { start: 24, end: 29 }),
+            frameRate: 5,
+            repeat: -1,
+          });
+        }
       }
     }
   }

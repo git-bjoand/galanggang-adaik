@@ -58,7 +58,7 @@ export class SurauScene extends Phaser.Scene {
     }
 
     this.cameras.main.setBackgroundColor('#0f0b09');
-    this.cameras.main.setScroll(-CAM_OFFSET_X, -CAM_OFFSET_Y);
+    this.cameras.main.setZoom(2).centerOn(320 - CAM_OFFSET_X, 180 - CAM_OFFSET_Y);
     this.cameras.main.fadeIn(300, 12, 9, 8);
 
     this.physics.world.setBounds(16, 68, ROOM_W - 32, ROOM_H - 78);
@@ -481,7 +481,7 @@ export class SurauScene extends Phaser.Scene {
     } else if (h.id === 'silek_info') {
       this.game.events.emit('ui:dialog', {
         speaker: 'Papan Latihan Silek',
-        text: 'Tuo Silek menunggu di halaman depan Surau! Keluar pintu Surau dan bicara dengan Tuo Silek untuk berlatih.',
+        text: 'Mak Sati menunggu di halaman depan Surau! Keluar pintu Surau dan bicara dengan Mak Sati untuk berlatih.',
       });
     }
   }

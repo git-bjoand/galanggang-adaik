@@ -63,7 +63,7 @@ export class RumahGadangScene extends Phaser.Scene {
     }
 
     this.cameras.main.setBackgroundColor('#120a07');
-    this.cameras.main.setScroll(-CAM_OFFSET_X, -CAM_OFFSET_Y);
+    this.cameras.main.setZoom(2).centerOn(320 - CAM_OFFSET_X, 180 - CAM_OFFSET_Y);
     this.cameras.main.fadeIn(300, 14, 9, 7);
 
     this.physics.world.setBounds(16, 68, ROOM_W - 32, ROOM_H - 78);

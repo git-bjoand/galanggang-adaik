@@ -133,6 +133,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.cameras.main.setZoom(2).centerOn(320, 180);
     this.hudRoot = this.add.container(0, 0).setDepth(100);
 
     this.buildTopLeftPanel();

@@ -101,7 +101,10 @@ export class SilekScene extends Phaser.Scene {
   private stateCommitted = false;
 
   // Visuals
+  private fighterShadowGraphics!: Phaser.GameObjects.Graphics;
   private fighterGraphics!: Phaser.GameObjects.Graphics;
+  private playerSprite!: Phaser.GameObjects.Sprite;
+  private guruSprite!: Phaser.GameObjects.Sprite;
   private sequenceContainer!: Phaser.GameObjects.Container;
   private roundText!: Phaser.GameObjects.Text;
   private livesText!: Phaser.GameObjects.Text;
@@ -117,12 +120,24 @@ export class SilekScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
     this.game.events.emit('ui:set-hud-visible', false);
 
     this.drawSurauCourtyard();
-    this.fighterGraphics = this.add.graphics().setDepth(10);
+    this.fighterShadowGraphics = this.add.graphics().setDepth(9);
+    this.playerSprite = this.add
+      .sprite(205, 290, 'rizal', 18)
+      .setOrigin(0.5, 1)
+      .setScale(2.05)
+      .setDepth(10);
+    this.guruSprite = this.add
+      .sprite(435, 290, 'mak_sati', 12)
+      .setOrigin(0.5, 1)
+      .setScale(2.05)
+      .setDepth(10);
+    this.fighterGraphics = this.add.graphics().setDepth(12);
     this.sequenceContainer = this.add.container(0, 0).setDepth(22);
     this.createHud();
     this.bindInputs();
@@ -272,7 +287,7 @@ export class SilekScene extends Phaser.Scene {
       .setDepth(21);
 
     this.phaseBanner = this.add
-      .text(VIEW_W / 2, 48, 'PERHATIKAN JURUS TUO SILEK!', {
+      .text(VIEW_W / 2, 48, 'PERHATIKAN JURUS MAK SATI!', {
         fontFamily: 'monospace',
         fontSize: '13px',
         fontStyle: 'bold',
@@ -309,7 +324,7 @@ export class SilekScene extends Phaser.Scene {
       .setDepth(15);
 
     this.add
-      .text(435, 304, 'TUO SILEK', {
+      .text(435, 304, 'MAK SATI', {
         fontFamily: 'monospace',
         fontSize: '11px',
         fontStyle: 'bold',
@@ -321,7 +336,7 @@ export class SilekScene extends Phaser.Scene {
       .setDepth(15);
 
     this.playerStanceLabel = this.add
-      .text(205, 198, '', {
+      .text(205, 186, '', {
         fontFamily: 'monospace',
         fontSize: '11px',
         fontStyle: 'bold',
@@ -333,7 +348,7 @@ export class SilekScene extends Phaser.Scene {
       .setDepth(18);
 
     this.guruStanceLabel = this.add
-      .text(435, 198, '', {
+      .text(435, 186, '', {
         fontFamily: 'monospace',
         fontSize: '11px',
         fontStyle: 'bold',
@@ -451,7 +466,7 @@ export class SilekScene extends Phaser.Scene {
     this.timerBarFill.setVisible(false);
 
     this.phaseBanner
-      .setText(`RONDE ${this.roundIndex + 1}: PERHATIKAN JURUS TUO SILEK!`)
+      .setText(`RONDE ${this.roundIndex + 1}: PERHATIKAN JURUS MAK SATI!`)
       .setColor('#ffe066');
     this.rebuildSequenceCards(-1, false);
   }
@@ -692,177 +707,98 @@ export class SilekScene extends Phaser.Scene {
   }
 
   private drawFighters(): void {
-    const g = this.fighterGraphics;
-    g.clear();
+    this.fighterShadowGraphics.clear();
+    this.fighterGraphics.clear();
 
-    // Player (facing right, dir = +1)
-    this.drawPixelFighter(g, 205, 286, 1, this.playerStance, {
-      outfit: 0x263547,
-      trim: 0x7be382,
-      sash: 0xb82925,
-      skin: 0xd9a173,
-      headband: 0xb82925,
-    });
+    // Rizal (facing right, dir = +1)
+    this.updateFighterVisual(this.playerSprite, 205, 290, 1, this.playerStance);
 
-    // Tuo Silek (facing left, dir = -1)
-    this.drawPixelFighter(g, 435, 286, -1, this.guruStance, {
-      outfit: 0x1a1719,
-      trim: 0xf5c84c,
-      sash: 0xf5c84c,
-      skin: 0xc99268,
-      headband: 0xf5c84c,
-    });
+    // Mak Sati (facing left, dir = -1)
+    this.updateFighterVisual(this.guruSprite, 435, 290, -1, this.guruStance);
   }
 
-  private drawPixelFighter(
-    g: Phaser.GameObjects.Graphics,
+  private updateFighterVisual(
+    sprite: Phaser.GameObjects.Sprite,
     baseX: number,
     baseY: number,
     facing: 1 | -1,
-    stance: SilekStance,
-    palette: {
-      outfit: number;
-      trim: number;
-      sash: number;
-      skin: number;
-      headband: number;
-    }
+    stance: SilekStance
   ): void {
-    const idleBob = stance === 'IDLE' ? Math.round(Math.sin(this.animTime * 4) * 2) : 0;
-    const outline = 0x140d0a;
+    const baseScale = 2.05;
+    const idleBob = stance === 'IDLE' ? Math.sin(this.animTime * 4) * 2 : 0;
 
-    const outlinedRect = (x: number, y: number, w: number, h: number, fill: number) => {
-      const rx = Math.round(x);
-      const ry = Math.round(y);
-      g.fillStyle(outline, 1);
-      g.fillRect(rx - 1, ry - 1, w + 2, h + 2);
-      g.fillStyle(fill, 1);
-      g.fillRect(rx, ry, w, h);
-    };
-
-    const facingRect = (
-      cxRef: number,
-      offsetFromCenter: number,
-      y: number,
-      w: number,
-      h: number,
-      fill: number
-    ) => {
-      const rx = facing === 1 ? cxRef + offsetFromCenter : cxRef - offsetFromCenter - w;
-      outlinedRect(rx, y, w, h, fill);
-    };
-
-    let bodyOffsetX = 0;
-    let crouchY = 0;
-    let legSpread = 12;
+    let frame = facing === 1 ? 18 : 12;
+    let x = baseX;
+    let y = baseY + idleBob;
+    let scaleX = baseScale;
+    let scaleY = baseScale;
+    let angle = 0;
 
     if (stance === 'KUDA_KUDA') {
-      crouchY = 12;
-      legSpread = 22;
-    } else if (stance === 'SERANG') {
-      bodyOffsetX = facing * 18;
-      crouchY = 6;
-      legSpread = 20;
-    } else if (stance === 'TANGKIS_KIRI') {
-      bodyOffsetX = -10;
-      crouchY = 4;
-      legSpread = 16;
-    } else if (stance === 'TANGKIS_KANAN') {
-      bodyOffsetX = 10;
-      crouchY = 4;
-      legSpread = 16;
+      frame = 24;
+      y = baseY + 2;
+      scaleX = baseScale * 1.15;
+      scaleY = baseScale * 0.84;
     } else if (stance === 'TANGKIS_ATAS') {
-      crouchY = 2;
-      legSpread = 16;
+      frame = facing === 1 ? 19 : 13;
+      y = baseY - 4;
+      scaleX = baseScale * 0.94;
+      scaleY = baseScale * 1.08;
+    } else if (stance === 'TANGKIS_KIRI') {
+      frame = facing === 1 ? 12 : 14;
+      x = baseX - 12;
+      y = baseY;
+      angle = -7;
+    } else if (stance === 'TANGKIS_KANAN') {
+      frame = facing === 1 ? 20 : 18;
+      x = baseX + 12;
+      y = baseY;
+      angle = 7;
+    } else if (stance === 'SERANG') {
+      frame = facing === 1 ? 21 : 15;
+      x = baseX + facing * 22;
+      y = baseY;
+      scaleX = baseScale * 1.12;
+      scaleY = baseScale * 0.94;
+      angle = facing * 10;
     }
 
-    const cx = baseX + bodyOffsetX;
-    const hipY = baseY - 26 + crouchY + idleBob;
+    if (frame < sprite.texture.frameTotal) {
+      sprite.setFrame(frame);
+    }
+    sprite.setPosition(Math.round(x), Math.round(y));
+    sprite.setScale(scaleX, scaleY);
+    sprite.setAngle(angle);
 
-    // Ground shadow tracks fighter's live cx cleanly during lunges & sidesteps
-    g.fillStyle(0x2a1a0f, 0.5);
-    g.fillEllipse(cx, baseY + 4, stance === 'KUDA_KUDA' ? 66 : 56, 14);
+    const cx = Math.round(x);
 
-    // Legs (wide Minang Silek galembong pants) with dark pixel outlines
-    outlinedRect(cx - legSpread - 5, hipY, 12, baseY - hipY, palette.outfit);
-    outlinedRect(cx + legSpread - 7, hipY, 12, baseY - hipY, palette.outfit);
-    // Feet
-    outlinedRect(cx - legSpread - 6, baseY - 4, 13, 5, palette.skin);
-    outlinedRect(cx + legSpread - 7, baseY - 4, 13, 5, palette.skin);
+    // Ground shadow tracks fighter's live x
+    this.fighterShadowGraphics.fillStyle(0x2a1a0f, 0.5);
+    this.fighterShadowGraphics.fillEllipse(cx, baseY + 2, stance === 'KUDA_KUDA' ? 66 : 54, 14);
 
-    // Torso
-    const torsoTop = hipY - 28;
-    outlinedRect(cx - 12, torsoTop, 24, 30, palette.outfit);
-    // Gold/accent collar & Minang songket waist sash
-    g.fillStyle(palette.trim, 1);
-    g.fillRect(cx - 4, torsoTop, 8, 4);
-    outlinedRect(cx - 13, hipY - 6, 26, 7, palette.sash);
-
-    // Head + traditional Minang deta headband
-    const headY = torsoTop - 18;
-    outlinedRect(cx - 9, headY, 18, 17, palette.skin);
-    outlinedRect(cx - 10, headY - 4, 20, 7, 0x1b1514);
-    // Deta fold peak with dark outline
-    g.fillStyle(outline, 1);
-    g.fillTriangle(cx - 10, headY - 1, cx, headY - 12, cx + 10, headY - 1);
-    g.fillStyle(palette.headband, 1);
-    g.fillRect(cx - 10, headY - 2, 20, 4);
-    g.fillTriangle(cx - 8, headY - 2, cx, headY - 10, cx + 8, headY - 2);
-    // Eyes facing opponent
-    g.fillStyle(outline, 1);
-    const eyeX = facing === 1 ? cx + 3 : cx - 6;
-    g.fillRect(eyeX, headY + 6, 3, 3);
-
-    // Articulated arms + pixel motion slash per stance (properly mirrored by facing)
-    const handColor = palette.skin;
-
-    if (stance === 'IDLE') {
-      // Forward guard arm & rear balance arm extending outward symmetrically
-      facingRect(cx, 10, torsoTop + 6, 10, 6, palette.outfit);
-      facingRect(cx, -18, torsoTop + 10, 8, 6, palette.outfit);
-      facingRect(cx, 19, torsoTop + 5, 6, 6, handColor);
-      facingRect(cx, -22, torsoTop + 10, 5, 6, handColor);
-    } else if (stance === 'KUDA_KUDA') {
-      // Both arms braced wide & low
-      outlinedRect(cx - 24, torsoTop + 12, 14, 7, palette.outfit);
-      outlinedRect(cx + 10, torsoTop + 12, 14, 7, palette.outfit);
-      outlinedRect(cx - 28, torsoTop + 11, 6, 8, handColor);
-      outlinedRect(cx + 22, torsoTop + 11, 6, 8, handColor);
-      // Ground impact ring
+    // Stance VFX overlays
+    const g = this.fighterGraphics;
+    if (stance === 'KUDA_KUDA') {
       g.lineStyle(3, 0x4ea8de, 0.9);
       g.strokeEllipse(cx, baseY + 2, 66, 14);
     } else if (stance === 'TANGKIS_ATAS') {
-      // High overhead block
-      outlinedRect(cx - 14, headY - 14, 28, 7, palette.outfit);
-      facingRect(cx, 11, headY - 15, 6, 7, handColor);
-      // Overhead golden arc
       g.lineStyle(3, 0x52c46b, 0.95);
       g.beginPath();
-      g.arc(cx, headY - 8, 24, Phaser.Math.DegToRad(200), Phaser.Math.DegToRad(340));
+      g.arc(cx, baseY - 88, 24, Phaser.Math.DegToRad(200), Phaser.Math.DegToRad(340));
       g.strokePath();
     } else if (stance === 'TANGKIS_KIRI') {
-      // Sweeping left deflection
-      outlinedRect(cx - 32, torsoTop + 2, 22, 7, palette.outfit);
-      outlinedRect(cx - 36, torsoTop + 1, 7, 8, handColor);
       g.lineStyle(3, 0xe85d54, 0.95);
       g.beginPath();
-      g.arc(cx - 20, torsoTop + 6, 20, Phaser.Math.DegToRad(115), Phaser.Math.DegToRad(245));
+      g.arc(cx - 20, baseY - 46, 20, Phaser.Math.DegToRad(115), Phaser.Math.DegToRad(245));
       g.strokePath();
     } else if (stance === 'TANGKIS_KANAN') {
-      // Sweeping right deflection
-      outlinedRect(cx + 10, torsoTop + 2, 22, 7, palette.outfit);
-      outlinedRect(cx + 29, torsoTop + 1, 7, 8, handColor);
       g.lineStyle(3, 0xf5c84c, 0.95);
       g.beginPath();
-      g.arc(cx + 20, torsoTop + 6, 20, Phaser.Math.DegToRad(-65), Phaser.Math.DegToRad(65));
+      g.arc(cx + 20, baseY - 46, 20, Phaser.Math.DegToRad(-65), Phaser.Math.DegToRad(65));
       g.strokePath();
     } else if (stance === 'SERANG') {
-      // Forward tiger palm strike with burst
-      facingRect(cx, 10, torsoTop + 6, 26, 8, palette.outfit);
-      facingRect(cx, 34, torsoTop + 4, 8, 10, handColor);
-      // Impact starburst
-      const fxX = facing === 1 ? cx + 44 : cx - 44;
-      const fxY = torsoTop + 9;
+      const fxX = cx + facing * 34;
+      const fxY = baseY - 48;
       g.lineStyle(3, 0xff9f43, 1);
       g.lineBetween(fxX - 8, fxY - 8, fxX + 8, fxY + 8);
       g.lineBetween(fxX - 8, fxY + 8, fxX + 8, fxY - 8);
@@ -916,7 +852,7 @@ export class SilekScene extends Phaser.Scene {
       `Sisa Nyawa   : ${this.lives} / 3`,
       won
         ? 'Hadiah       : +Rp 1.500 & Gelar Pandeka Muda!'
-        : 'Tips         : Hafalkan irama dan arah jurus Tuo Silek!',
+        : 'Tips         : Hafalkan irama dan arah jurus Mak Sati!',
     ];
     container.add(
       this.add
@@ -960,7 +896,7 @@ export class SilekScene extends Phaser.Scene {
     }
     const summary = this.resultWon
       ? 'Lulus 3 ronde Latihan Silek di Surau! +Rp 1.500.'
-      : 'Latihan Silek belum tuntas. Berlatih lagi bersama Tuo Silek!';
+      : 'Latihan Silek belum tuntas. Berlatih lagi bersama Mak Sati!';
 
     audioEngine.sfxInteract();
     this.game.events.emit('ui:set-hud-visible', true);

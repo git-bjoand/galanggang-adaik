@@ -11,11 +11,26 @@ import { PacuKabauScene } from './scenes/PacuKabauScene';
 import { LandikScene } from './scenes/LandikScene';
 import { SilekScene } from './scenes/SilekScene';
 
+// Render Phaser text at 2x resolution so UI and labels stay sharp at 1280x720.
+const originalTextFactory = Phaser.GameObjects.GameObjectFactory.prototype.text;
+Phaser.GameObjects.GameObjectFactory.prototype.text = function (
+  x: number,
+  y: number,
+  text: string | string[],
+  style?: Phaser.Types.GameObjects.Text.TextStyle
+): Phaser.GameObjects.Text {
+  const nextStyle: Phaser.Types.GameObjects.Text.TextStyle = {
+    resolution: 2,
+    ...(style ?? {}),
+  };
+  return originalTextFactory.call(this, x, y, text, nextStyle);
+};
+
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
   parent: 'app',
-  width: 640,
-  height: 360,
+  width: 1280,
+  height: 720,
   backgroundColor: '#0e0b0a',
   pixelArt: true,
   antialias: false,

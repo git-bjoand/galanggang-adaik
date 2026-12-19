@@ -65,6 +65,7 @@ export class PacuKabauScene extends Phaser.Scene {
   }
 
   create(): void {
+    this.cameras.main.setZoom(2).centerOn(320, 180);
     this.resetState();
     audioEngine.unlock();
     this.game.events.emit('ui:set-hud-visible', false);

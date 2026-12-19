@@ -82,7 +82,7 @@ interface Firefly {
 
 interface NpcVisual {
   interactableId: string;
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Sprite;
   label: Phaser.GameObjects.Text;
   x: number;
   y: number;
@@ -198,7 +198,7 @@ export class OutdoorScene extends Phaser.Scene {
 
   private sawahSprite!: Phaser.GameObjects.Image;
   private kalengSprite!: Phaser.GameObjects.Image;
-  private npcSipakSprite!: Phaser.GameObjects.Image;
+  private npcSipakSprite!: Phaser.GameObjects.Sprite;
   private npcSipakLabel: Phaser.GameObjects.Text | null = null;
   private npcVisuals: NpcVisual[] = [];
   private waterwheelSprite: Phaser.GameObjects.Sprite | null = null;
@@ -279,7 +279,11 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     this.physics.world.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
-    this.add.image(0, 0, 'outdoor-map').setOrigin(0, 0).setDepth(0);
+    this.add
+      .image(0, 0, 'outdoor-map')
+      .setOrigin(0, 0)
+      .setDisplaySize(WORLD_SIZE, WORLD_SIZE)
+      .setDepth(0);
 
     this.loadMapGrids();
     this.buildStaticWalls();
@@ -627,15 +631,10 @@ export class OutdoorScene extends Phaser.Scene {
     texture: string,
     tag: string
   ): NpcVisual {
-    const sprite = this.add.image(x, y, texture).setOrigin(0.5, 1).setDepth(y);
-    this.tweens.add({
-      targets: sprite,
-      y: y - 1.5,
-      duration: 1100 + Math.floor(Math.random() * 400),
-      yoyo: true,
-      repeat: -1,
-      ease: 'Sine.easeInOut',
-    });
+    const sprite = this.add.sprite(x, y, texture, 24).setOrigin(0.5, 1).setDepth(y);
+    if (this.anims.exists(`${texture}-idle`)) {
+      sprite.anims.play(`${texture}-idle`, true);
+    }
 
     const label = this.add
       .text(Math.round(x), Math.round(y - 46), tag, {
@@ -657,20 +656,20 @@ export class OutdoorScene extends Phaser.Scene {
 
   private buildNpcsAndInteractables(): void {
     // NPC visuals bound cleanly to their interactable IDs
-    this.createNpcSprite('npc_tari', LANDMARKS.npcTari.x, LANDMARKS.npcTari.y, 'npc-tari', 'Pelatih Tari');
+    this.createNpcSprite('npc_tari', LANDMARKS.npcTari.x, LANDMARKS.npcTari.y, 'uni_rahmi', 'Uni Rahmi');
     const sipakNpc = this.createNpcSprite(
       'npc_sipak',
       LANDMARKS.npcSipak.x,
       LANDMARKS.npcSipak.y,
-      'npc-sipak',
-      'Sipak Tekong'
+      'rehan',
+      'Rehan'
     );
     this.npcSipakSprite = sipakNpc.sprite;
     this.npcSipakLabel = sipakNpc.label;
-    this.createNpcSprite('npc_pacu', LANDMARKS.npcPacu.x, LANDMARKS.npcPacu.y, 'npc-pacu', 'Pacu Kabau');
-    this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'npc-landik', 'Malandik');
-    this.createNpcSprite('npc_silek', LANDMARKS.npcSilek.x, LANDMARKS.npcSilek.y, 'npc-silek', 'Tuo Silek');
-    this.createNpcSprite('lapau', LANDMARKS.npcLapau.x, LANDMARKS.npcLapau.y, 'npc-lapau', 'Uni Lapau');
+    this.createNpcSprite('npc_pacu', LANDMARKS.npcPacu.x, LANDMARKS.npcPacu.y, 'mak_darman', 'Mak Darman');
+    this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'diki', 'Diki');
+    this.createNpcSprite('npc_silek', LANDMARKS.npcSilek.x, LANDMARKS.npcSilek.y, 'mak_sati', 'Mak Sati');
+    this.createNpcSprite('lapau', LANDMARKS.npcLapau.x, LANDMARKS.npcLapau.y, 'tek_yanti', 'Tek Yanti');
 
     // 1. Portal: Rumah Gadang
     this.interactables.push({
@@ -767,7 +766,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Uni Lapau',
+          speaker: 'Tek Yanti',
           text: 'Singgah makan, Nak! Beli Makanan Lapau (Nasi Kapau hangat, +35 Stamina) seharga Rp 500?',
           confirmLabel: 'Beli Rp 500',
           onConfirm: () => {
@@ -798,7 +797,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Kawan Sipak Tekong',
+          speaker: 'Rehan',
           text: 'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
           confirmLabel: 'Main!',
           onConfirm: () => this.launchMiniGame('SipakTekongThrowScene'),
@@ -817,7 +816,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Pelatih Tari Gelombang',
+          speaker: 'Uni Rahmi',
           text: 'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
           confirmLabel: 'Menari!',
           onConfirm: () => this.launchMiniGame('TariGelombangScene'),
@@ -836,7 +835,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Panitia Pacu Kabau',
+          speaker: 'Mak Darman',
           text: 'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
           confirmLabel: 'Balap!',
           onConfirm: () => this.launchMiniGame('PacuKabauScene'),
@@ -855,7 +854,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Jawara Layangan',
+          speaker: 'Diki',
           text: 'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
           confirmLabel: 'Adu Layangan!',
           onConfirm: () => this.launchMiniGame('LandikScene'),
@@ -874,7 +873,7 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => {
         audioEngine.sfxInteract();
         this.game.events.emit('ui:dialog', {
-          speaker: 'Tuo Silek',
+          speaker: 'Mak Sati',
           text: 'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
           confirmLabel: 'Berlatih!',
           onConfirm: () => this.launchMiniGame('SilekScene'),
@@ -936,11 +935,12 @@ export class OutdoorScene extends Phaser.Scene {
   private setupCameraAndTint(): void {
     const cam = this.cameras.main;
     cam.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
+    cam.setZoom(2);
     cam.startFollow(this.player, true, 0.14, 0.14);
     cam.roundPixels = true;
 
     this.ambientTint = this.add
-      .rectangle(0, 0, 640, 360, 0x000000, 0)
+      .rectangle(0, 0, 1280, 720, 0x000000, 0)
       .setOrigin(0, 0)
       .setScrollFactor(0)
       .setDepth(9000);
@@ -1451,7 +1451,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.textures.exists('kaleng-fallen') ? 'kaleng-fallen' : 'kaleng-stack'
     );
 
-    const aiSprite = this.physics.add.sprite(aiStart.x, aiStart.y, 'npc-sipak');
+    const aiSprite = this.physics.add.sprite(aiStart.x, aiStart.y, 'rehan', 0);
     aiSprite.setOrigin(0.5, 1);
     const aiBody = aiSprite.body as Phaser.Physics.Arcade.Body;
     aiBody.setSize(14, 10);
@@ -1598,8 +1598,18 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     aiBody.setVelocity(res.vx, res.vy);
-    if (Math.abs(res.vx) > 4) {
-      match.aiSprite.setFlipX(res.vx < 0);
+    if (Math.hypot(res.vx, res.vy) > 4) {
+      const dir =
+        Math.abs(res.vx) >= Math.abs(res.vy)
+          ? res.vx < 0
+            ? 'left'
+            : 'right'
+          : res.vy < 0
+            ? 'up'
+            : 'down';
+      match.aiSprite.anims.play(`rehan-walk-${dir}`, true);
+    } else {
+      match.aiSprite.anims.play('rehan-idle', true);
     }
     match.aiSprite.setDepth(match.aiSprite.y);
 

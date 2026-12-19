@@ -77,10 +77,11 @@ export class SipakTekongThrowScene extends Phaser.Scene {
     this.resultShownAt = 0;
     this.resolvedPlayerRole = null;
 
+    this.cameras.main.setZoom(2).centerOn(320, 180);
     this.game.events.emit('ui:set-hud-visible', false);
 
-    const w = this.scale.width || 640;
-    const h = this.scale.height || 360;
+    const w = 640;
+    const h = 360;
     const cx = Math.floor(w / 2);
     const cy = Math.floor(h / 2);
 
