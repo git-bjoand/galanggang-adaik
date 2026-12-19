@@ -15,6 +15,7 @@ import {
   formatRupiah,
 } from '../src/state/GameState';
 import {
+  canSleepAtSurau,
   canStartActivity,
   getEffectiveClockCap,
   isStoryClockLocked,
@@ -933,6 +934,19 @@ runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity wind
   assert.equal(gs.getFormattedClock(), '07:00');
   assert.equal(gs.timeOfDay, 'PAGI');
 
+  // Cannot sleep in Surau during morning/day/afternoon (06:00..18:29) to prevent day-skip exploit
+  assert.equal(canSleepAtSurau(gs).allowed, false);
+  gs.setMinuteOfDay(18 * 60 + 29);
+  assert.equal(canSleepAtSurau(gs).allowed, false);
+  gs.setMinuteOfDay(18 * 60 + 30);
+  assert.equal(canSleepAtSurau(gs).allowed, true);
+  gs.setMinuteOfDay(420);
+  gs.setQuestFlag('allow_early_sleep', true);
+  assert.equal(canSleepAtSurau(gs).allowed, true);
+  assert.equal(canSleepAtSurau(gs).bypassedByQuest, true);
+  gs.setQuestFlag('allow_early_sleep', undefined);
+  assert.equal(canSleepAtSurau(gs).allowed, false);
+
   // Activity windows in PAGI: tari_gelombang allowed, silek & sipak_tekong blocked without quest override
   assert.equal(canStartActivity('tari_gelombang', gs).allowed, true);
   assert.equal(canStartActivity('sipak_tekong', gs).allowed, false);
@@ -960,7 +974,7 @@ runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity wind
   assert.equal(canStartActivity('silek', gs).allowed, true);
   assert.equal(canStartActivity('landik', gs).allowed, false);
 
-  // Midnight pass-out -> sleepAtSurau(70)
+  // Midnight pass-out -> sleepAtSurau(70), and waking at 06:00 immediately locks sleep again
   const hitEnd = gs.advanceMinutes(5 * 60, DAY_END_MINUTE);
   assert.equal(hitEnd.hitMidnight, true);
   assert.equal(gs.minuteOfDay, DAY_END_MINUTE);
@@ -969,6 +983,7 @@ runTest('Real-time clock (30s = 1h), 10-min HUD snap, quest locks, activity wind
   assert.equal(gs.minuteOfDay, DAY_START_MINUTE);
   assert.equal(gs.timeOfDay, 'PAGI');
   assert.equal(gs.stamina, 70);
+  assert.equal(canSleepAtSurau(gs).allowed, false);
 
   // Legacy save migration (timeOfDay without minuteOfDay)
   const legacyStorage = new MemoryStorage();

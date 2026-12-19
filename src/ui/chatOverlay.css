@@ -1,0 +1,200 @@
+/* ==========================================================================
+   Nagari Pixel: Anak Surau — Inline Dialog-Box AI Input Dock
+   Sits seamlessly inside the bottom edge of the Phaser UIScene dialog box.
+   Palette: Marawa Obsidian (#160d08), Songket Gold (#e0b247), Crimson (#8f1d1d)
+   ========================================================================== */
+
+.np-dialog-dock {
+  --dock-scale: 1;
+  position: fixed;
+  z-index: 1200;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: calc(5px * var(--dock-scale));
+  padding: calc(4px * var(--dock-scale)) calc(8px * var(--dock-scale)) calc(5px * var(--dock-scale));
+  box-sizing: border-box;
+  border-top: 1px solid rgba(224, 178, 71, 0.28);
+  background: linear-gradient(180deg, rgba(24, 13, 8, 0.86) 0%, rgba(18, 10, 6, 0.96) 100%);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  color: #f7ecd2;
+  pointer-events: auto;
+  user-select: none;
+}
+
+.np-dialog-dock.is-open {
+  display: flex;
+}
+
+/* ---------------- Lapis 3 Action Chips Row ---------------- */
+
+.np-dock-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: calc(6px * var(--dock-scale));
+  min-height: calc(22px * var(--dock-scale));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.np-dock-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.np-dock-chip {
+  flex: 0 0 auto;
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(4px * var(--dock-scale));
+  padding: calc(3px * var(--dock-scale)) calc(9px * var(--dock-scale));
+  border-radius: calc(4px * var(--dock-scale));
+  border: 1px solid rgba(224, 178, 71, 0.55);
+  background: linear-gradient(180deg, rgba(74, 43, 24, 0.94), rgba(45, 25, 14, 0.96));
+  color: #fde8b2;
+  font-family: inherit;
+  font-size: calc(11.5px * var(--dock-scale));
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, transform 90ms ease;
+}
+
+.np-dock-chip:hover:not(:disabled) {
+  background: linear-gradient(180deg, rgba(108, 64, 34, 0.98), rgba(68, 39, 21, 0.98));
+  border-color: #ffe27a;
+  color: #fff8e3;
+}
+
+.np-dock-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.np-dock-chip:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.np-dock-chip.is-primary {
+  border-color: #6ee7b7;
+  background: linear-gradient(180deg, #2b6b33 0%, #1d4a23 100%);
+  color: #ecfdf5;
+}
+
+.np-dock-chip.is-primary:hover:not(:disabled) {
+  background: linear-gradient(180deg, #35833e 0%, #245c2c 100%);
+  border-color: #a7f3d0;
+}
+
+.np-dock-chip.is-suku {
+  border-color: rgba(244, 114, 182, 0.72);
+  background: linear-gradient(180deg, rgba(157, 23, 77, 0.85), rgba(107, 16, 54, 0.92));
+  color: #fce7f3;
+}
+
+.np-dock-chip.is-suku:hover:not(:disabled) {
+  border-color: #f9a8d4;
+  background: linear-gradient(180deg, rgba(190, 24, 93, 0.92), rgba(131, 24, 67, 0.96));
+}
+
+.np-dock-chip.is-close {
+  margin-left: auto;
+  border-color: rgba(201, 152, 56, 0.45);
+  background: linear-gradient(180deg, rgba(66, 37, 28, 0.94), rgba(42, 22, 17, 0.96));
+  color: #e8d5b5;
+}
+
+.np-dock-chip.is-close:hover:not(:disabled) {
+  border-color: #f87171;
+  background: linear-gradient(180deg, rgba(127, 29, 29, 0.9), rgba(84, 18, 18, 0.95));
+  color: #fff1f2;
+}
+
+/* ---------------- Compact Inline Input Row ---------------- */
+
+.np-dock-form {
+  display: flex;
+  align-items: center;
+  gap: calc(6px * var(--dock-scale));
+  width: 100%;
+}
+
+.np-dock-input-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.np-dock-input {
+  width: 100%;
+  height: calc(30px * var(--dock-scale));
+  padding: 0 calc(46px * var(--dock-scale)) 0 calc(10px * var(--dock-scale));
+  border-radius: calc(5px * var(--dock-scale));
+  border: 1px solid rgba(224, 178, 71, 0.45);
+  background: #120a06;
+  color: #fdf6ea;
+  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: calc(13px * var(--dock-scale));
+  line-height: 1;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background 140ms ease;
+}
+
+.np-dock-input::placeholder {
+  color: rgba(212, 189, 154, 0.56);
+}
+
+.np-dock-input:focus {
+  border-color: #ffd866;
+  background: #180e09;
+  box-shadow: 0 0 0 calc(2px * var(--dock-scale)) rgba(255, 216, 102, 0.22);
+}
+
+.np-dock-input:disabled {
+  opacity: 0.6;
+}
+
+.np-dock-counter {
+  position: absolute;
+  right: calc(8px * var(--dock-scale));
+  font-size: calc(10px * var(--dock-scale));
+  color: rgba(203, 178, 140, 0.65);
+  pointer-events: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.np-dock-send {
+  flex: 0 0 auto;
+  appearance: none;
+  height: calc(30px * var(--dock-scale));
+  padding: 0 calc(14px * var(--dock-scale));
+  border-radius: calc(5px * var(--dock-scale));
+  border: 1px solid #f0c35c;
+  background: linear-gradient(180deg, #dfa941 0%, #a9731e 100%);
+  color: #190e07;
+  font-family: inherit;
+  font-size: calc(12px * var(--dock-scale));
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: filter 120ms ease, transform 90ms ease;
+}
+
+.np-dock-send:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.np-dock-send:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.np-dock-send:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}

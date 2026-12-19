@@ -11,6 +11,52 @@ import { CharacterId, resolveCharacterIdFromSpeaker } from '../data/characters';
 import { isStoryClockLocked } from '../data/timeRules';
 import type { DialogLine, DialogSide } from '../data/dialogues';
 import { audioEngine } from '../audio/AudioEngine';
+import {
+  chatOverlay,
+  formatSignedDelta,
+  isTwistEventActive,
+  requestNpcChat,
+  type ChatActionChip,
+  type ChatOverlayOpenOptions,
+  type ChatSessionTurn,
+} from '../ui/ChatOverlay';
+import {
+  getNpcProfile,
+  isNpcId,
+  resolveNpcExpression,
+  type NpcId,
+} from '../data/npcProfiles';
+import {
+  FRIENDSHIP_MAX,
+  FRIENDSHIP_MIN,
+  socialState,
+  type NpcSocialState,
+} from '../state/SocialState';
+import type { CaritoSubuhEntry } from '../data/caritoSubuh';
+
+export interface CaritoSubuhPayload {
+  entry: CaritoSubuhEntry;
+  day: number;
+  onComplete?: () => void;
+}
+
+type CaritoPhase = 'story' | 'question' | 'resolved';
+
+interface CaritoSubuhState {
+  entry: CaritoSubuhEntry;
+  day: number;
+  phase: CaritoPhase;
+  attempt: number;
+  onComplete?: () => void;
+}
+
+interface CaritoEvalResponse {
+  verdict: 'PASS' | 'PARTIAL' | 'RETRY';
+  feedback: string;
+  friendshipDelta: number;
+  expression?: string;
+  llmMode?: string;
+}
 
 export interface DialogPayload {
   speaker: string;
@@ -70,6 +116,37 @@ const TIME_COLORS: Record<TimeOfDay, number> = {
   MALAM: 0x90caf9,
 };
 
+const BOUNCE_EXPRESSIONS = new Set([
+  'happy',
+  'blush',
+  'laugh',
+  'proud',
+  'warm',
+  'smug',
+  'gossip',
+]);
+
+const SHAKE_EXPRESSIONS = new Set([
+  'annoyed',
+  'surprised',
+  'scolding',
+  'stern',
+  'awkward',
+  'pout',
+  'sigh',
+  'sad',
+  'tired',
+]);
+
+const NPC_DIALOG_DOCK_BOUNDS = {
+  x: 128,
+  y: 310,
+  width: 384,
+  height: 42,
+};
+
+type PortraitAnimType = 'none' | 'bounce' | 'shake' | 'twist';
+
 export class UIScene extends Phaser.Scene {
   private hudRoot!: Phaser.GameObjects.Container;
 
@@ -105,19 +182,52 @@ export class UIScene extends Phaser.Scene {
   private sipakMainText!: Phaser.GameObjects.Text;
   private sipakSubText!: Phaser.GameObjects.Text;
 
-  // Dialog modal
+  // Dialog modal (unified for scripted dialogs + live NPC AI chat)
   private dialogContainer!: Phaser.GameObjects.Container;
   private dialogLeftPortrait!: Phaser.GameObjects.Image;
   private dialogRightPortrait!: Phaser.GameObjects.Image;
+  private dialogBg!: Phaser.GameObjects.Rectangle;
+  private dialogMarawaStrip!: Phaser.GameObjects.Rectangle;
+  private dialogSpeakerTag!: Phaser.GameObjects.Rectangle;
   private dialogSpeakerText!: Phaser.GameObjects.Text;
   private dialogBodyText!: Phaser.GameObjects.Text;
   private dialogConfirmLabel!: Phaser.GameObjects.Text;
   private dialogConfirmBtn!: Phaser.GameObjects.Container;
+  private dialogCancelBtn!: Phaser.GameObjects.Container;
   private dialogProgressText!: Phaser.GameObjects.Text;
+
+  // Compact NPC relationship header inside dialog box
+  private dialogSocialGroup!: Phaser.GameObjects.Container;
+  private dialogSukuBg!: Phaser.GameObjects.Rectangle;
+  private dialogSukuText!: Phaser.GameObjects.Text;
+  private dialogTierDot!: Phaser.GameObjects.Arc;
+  private dialogTierText!: Phaser.GameObjects.Text;
+  private dialogFriendFill!: Phaser.GameObjects.Rectangle;
+  private dialogFriendVal!: Phaser.GameObjects.Text;
+  private dialogAffectionGroup!: Phaser.GameObjects.Container;
+  private dialogAffFill!: Phaser.GameObjects.Rectangle;
+  private dialogAffVal!: Phaser.GameObjects.Text;
+  private dialogAiStatusText!: Phaser.GameObjects.Text;
+
+  // Dialog effects & floating damage pop-ups
+  private dialogFlashOverlay!: Phaser.GameObjects.Rectangle;
+  private dialogPopupContainer!: Phaser.GameObjects.Container;
+
   private currentDialog: DialogPayload | null = null;
+  private currentDialogNpcId: NpcId | null = null;
   private dialogLines: DialogLine[] = [];
   private dialogLineIndex = 0;
   private dialogRequestSeq = 0;
+  private dialogSessionHistory: ChatSessionTurn[] = [];
+  private dialogInAiChat = false;
+  private dialogChatBusy = false;
+  private dialogChatAbort: AbortController | null = null;
+  private dialogThinkingTimer: Phaser.Time.TimerEvent | null = null;
+  private dialogTypewriterTimer: Phaser.Time.TimerEvent | null = null;
+  private dialogTypewriterFullText = '';
+  private dialogRightPortraitChar: CharacterId | null = null;
+  private dialogLastLlmMode: string | undefined = undefined;
+  private caritoState: CaritoSubuhState | null = null;
 
   // Encyclopedia modal
   private encycContainer!: Phaser.GameObjects.Container;
@@ -142,7 +252,14 @@ export class UIScene extends Phaser.Scene {
   private activeToasts: Phaser.GameObjects.Container[] = [];
 
   private unsubscribeState: (() => void) | null = null;
+  private unsubscribeSocial: (() => void) | null = null;
   private hudVisible = true;
+
+  private handleScaleResize = (): void => {
+    if (chatOverlay.isOpen()) {
+      chatOverlay.reposition();
+    }
+  };
 
   constructor() {
     super({ key: 'UIScene' });
@@ -169,14 +286,35 @@ export class UIScene extends Phaser.Scene {
       this.refreshUI();
     });
 
+    this.unsubscribeSocial = socialState.onChange((changedNpcId) => {
+      if (
+        this.currentDialogNpcId &&
+        (changedNpcId === '*' || changedNpcId === this.currentDialogNpcId)
+      ) {
+        this.refreshDialogSocialHeader();
+      }
+    });
+
+    this.scale.on('resize', this.handleScaleResize);
+
     this.registry.set('uiModalOpen', false);
+    this.registry.set('activeDialogNpcId', null);
     this.refreshUI();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.cancelDialogChatActivity();
+      chatOverlay.close();
+      this.input.keyboard?.enableGlobalCapture();
+      this.registry.set('activeDialogNpcId', null);
+      this.scale.off('resize', this.handleScaleResize);
       this.cleanupEventBus();
       if (this.unsubscribeState) {
         this.unsubscribeState();
         this.unsubscribeState = null;
+      }
+      if (this.unsubscribeSocial) {
+        this.unsubscribeSocial();
+        this.unsubscribeSocial = null;
       }
     });
   }
@@ -514,9 +652,32 @@ export class UIScene extends Phaser.Scene {
       .setOrigin(0.5, 1)
       .setVisible(false);
 
-    const bg = this.createPanelBg(128, 284, 384, 66, 0x1d110b, 0xe0b247, 0.97);
-    const speakerTag = this.add.rectangle(138, 275, 128, 15, 0x8f1d1d).setOrigin(0, 0);
-    speakerTag.setStrokeStyle(1, 0xe0b247);
+    this.dialogBg = this.createPanelBg(128, 284, 384, 66, 0x1d110b, 0xe0b247, 0.97);
+    this.dialogBg.setInteractive();
+    this.dialogBg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      pointer.event?.stopPropagation();
+      if (this.dialogTypewriterTimer) {
+        this.finishTypewriterImmediately();
+        return;
+      }
+      if (this.caritoState) {
+        if (this.caritoState.phase === 'story') {
+          audioEngine.sfxInteract();
+          this.advanceCaritoStory();
+        } else if (this.caritoState.phase === 'resolved') {
+          audioEngine.sfxInteract();
+          this.finishCaritoSubuh();
+        }
+      }
+    });
+
+    this.dialogMarawaStrip = this.add
+      .rectangle(127, 239, 386, 2, 0xc99838, 0.9)
+      .setOrigin(0, 0)
+      .setVisible(false);
+
+    this.dialogSpeakerTag = this.add.rectangle(138, 275, 128, 15, 0x8f1d1d).setOrigin(0, 0);
+    this.dialogSpeakerTag.setStrokeStyle(1, 0xe0b247);
 
     this.dialogSpeakerText = this.add.text(144, 277, 'NPC', {
       fontFamily: 'monospace',
@@ -524,6 +685,97 @@ export class UIScene extends Phaser.Scene {
       color: '#fff2cc',
       fontStyle: 'bold',
     });
+
+    // Compact NPC social header strip (shown ONLY when talking to a valid NPC)
+    this.dialogSocialGroup = this.add.container(0, 0).setVisible(false);
+
+    this.dialogSukuBg = this.add
+      .rectangle(260, 227, 74, 13, 0x2c1b12, 0.96)
+      .setOrigin(0, 0)
+      .setStrokeStyle(1, 0xd9a441);
+
+    this.dialogSukuText = this.add.text(265, 229, 'Suku: -', {
+      fontFamily: 'monospace',
+      fontSize: '6.5px',
+      color: '#f6d179',
+      fontStyle: 'bold',
+    });
+
+    this.dialogTierDot = this.add.circle(139, 249.5, 2.5, 0x94a3b8);
+    this.dialogTierText = this.add.text(145, 245, 'Asing', {
+      fontFamily: 'monospace',
+      fontSize: '6.5px',
+      color: '#e8d5b5',
+      fontStyle: 'bold',
+    });
+
+    const friendLabel = this.add.text(208, 245, 'Relasi', {
+      fontFamily: 'monospace',
+      fontSize: '6.5px',
+      color: '#cbb28c',
+    });
+    const friendTrack = this.add
+      .rectangle(237, 247, 50, 5, 0x120a07, 1)
+      .setOrigin(0, 0)
+      .setStrokeStyle(0.8, 0x6b4c32);
+    this.dialogFriendFill = this.add
+      .rectangle(238, 248, 24, 3, 0x4ade80, 1)
+      .setOrigin(0, 0);
+    this.dialogFriendVal = this.add.text(291, 245, '0.0', {
+      fontFamily: 'monospace',
+      fontSize: '6.5px',
+      color: '#f8f1e5',
+      fontStyle: 'bold',
+    });
+
+    // Affection heart bar (only visible when romanceable && !sukuRevealed)
+    this.dialogAffectionGroup = this.add.container(0, 0).setVisible(false);
+    const affHeart = this.add.text(339, 244.5, '♥', {
+      fontFamily: 'monospace',
+      fontSize: '7.5px',
+      color: '#f472b6',
+      fontStyle: 'bold',
+    });
+    const affTrack = this.add
+      .rectangle(349, 247, 46, 5, 0x120a07, 1)
+      .setOrigin(0, 0)
+      .setStrokeStyle(0.8, 0x82375a);
+    this.dialogAffFill = this.add
+      .rectangle(350, 248, 0, 3, 0xf472b6, 1)
+      .setOrigin(0, 0);
+    this.dialogAffVal = this.add.text(399, 245, '0.0', {
+      fontFamily: 'monospace',
+      fontSize: '6.5px',
+      color: '#fbcfe8',
+      fontStyle: 'bold',
+    });
+    this.dialogAffectionGroup.add([affHeart, affTrack, this.dialogAffFill, this.dialogAffVal]);
+
+    this.dialogAiStatusText = this.add
+      .text(506, 245, 'Obrolan AI', {
+        fontFamily: 'monospace',
+        fontSize: '6px',
+        color: '#c9a86a',
+      })
+      .setOrigin(1, 0);
+
+    const headerDivider = this.add
+      .rectangle(134, 257, 372, 1, 0x5c3e26, 0.9)
+      .setOrigin(0, 0);
+
+    this.dialogSocialGroup.add([
+      this.dialogSukuBg,
+      this.dialogSukuText,
+      this.dialogTierDot,
+      this.dialogTierText,
+      friendLabel,
+      friendTrack,
+      this.dialogFriendFill,
+      this.dialogFriendVal,
+      this.dialogAffectionGroup,
+      this.dialogAiStatusText,
+      headerDivider,
+    ]);
 
     this.dialogBodyText = this.add.text(140, 294, '', {
       fontFamily: 'monospace',
@@ -554,6 +806,7 @@ export class UIScene extends Phaser.Scene {
       },
       '7px'
     );
+    this.dialogCancelBtn = cancelBtn.container;
 
     const confirmBtn = this.makeButton(
       434,
@@ -573,14 +826,23 @@ export class UIScene extends Phaser.Scene {
     this.dialogContainer.add([
       this.dialogLeftPortrait,
       this.dialogRightPortrait,
-      bg,
-      speakerTag,
+      this.dialogBg,
+      this.dialogMarawaStrip,
+      this.dialogSpeakerTag,
       this.dialogSpeakerText,
+      this.dialogSocialGroup,
       this.dialogProgressText,
       this.dialogBodyText,
-      cancelBtn.container,
-      confirmBtn.container,
+      this.dialogCancelBtn,
+      this.dialogConfirmBtn,
     ]);
+
+    this.dialogFlashOverlay = this.add
+      .rectangle(0, 0, 640, 360, 0xb91c1c, 0)
+      .setOrigin(0, 0)
+      .setDepth(295);
+
+    this.dialogPopupContainer = this.add.container(0, 0).setDepth(300);
   }
 
   private buildEncyclopediaModal(): void {
@@ -739,6 +1001,10 @@ export class UIScene extends Phaser.Scene {
     if (!kb) return;
 
     kb.on('keydown', (ev: KeyboardEvent) => {
+      // Never intercept keys while the player is typing in the inline AI chat input
+      if (chatOverlay.isInputFocused()) {
+        return;
+      }
       if (!this.hudVisible && !this.encycOpen && !this.currentDialog) {
         return;
       }
@@ -747,12 +1013,61 @@ export class UIScene extends Phaser.Scene {
 
       // Dialog shortcuts take highest priority
       if (this.currentDialog) {
+        if (this.caritoState) {
+          if (key === 'Escape') {
+            ev.preventDefault();
+            if (this.caritoState.phase === 'resolved') {
+              if (this.dialogTypewriterTimer) {
+                this.finishTypewriterImmediately();
+              } else {
+                this.finishCaritoSubuh();
+              }
+            }
+            return;
+          }
+          if (key === 'e' || key === 'E' || key === ' ' || key === 'Enter') {
+            ev.preventDefault();
+            if (this.dialogTypewriterTimer) {
+              this.finishTypewriterImmediately();
+              return;
+            }
+            if (this.caritoState.phase === 'story') {
+              audioEngine.sfxInteract();
+              this.advanceCaritoStory();
+            } else if (this.caritoState.phase === 'question') {
+              if (key === 'Enter') {
+                chatOverlay.focusInput();
+              }
+            } else if (this.caritoState.phase === 'resolved') {
+              audioEngine.sfxInteract();
+              this.finishCaritoSubuh();
+            }
+          }
+          return;
+        }
+
         if (key === 'Escape') {
           ev.preventDefault();
           this.closeDialog(false);
         } else if (key === 'e' || key === 'E' || key === ' ' || key === 'Enter') {
           ev.preventDefault();
-          this.closeDialog(true);
+          if (this.dialogTypewriterTimer) {
+            this.finishTypewriterImmediately();
+            return;
+          }
+          if (this.currentDialogNpcId) {
+            if (!this.dialogInAiChat && this.dialogLineIndex < this.dialogLines.length - 1) {
+              this.advanceDialogLine();
+            } else if (this.currentDialog.onConfirm) {
+              this.closeDialog(true);
+            } else if (key === 'Enter') {
+              chatOverlay.focusInput();
+            } else {
+              this.closeDialog(false);
+            }
+          } else {
+            this.closeDialog(true);
+          }
         }
         return;
       }
@@ -822,8 +1137,29 @@ export class UIScene extends Phaser.Scene {
     this.openDialog(payload);
   };
 
+  private handleCaritoSubuh = (payload: CaritoSubuhPayload): void => {
+    this.openCaritoSubuh(payload);
+  };
+
   private handleCloseDialog = (): void => {
     this.closeDialog(false);
+  };
+
+  private handleOpenChat = (options: ChatOverlayOpenOptions): void => {
+    if (!options?.npcId || !isNpcId(options.npcId)) return;
+    const profile = getNpcProfile(options.npcId);
+    if (!profile) return;
+
+    const primaryChip = options.actionChip ?? options.actionChips?.[0];
+    this.openDialog({
+      speaker: profile.name,
+      npcId: profile.id,
+      npcExpression: 'neutral',
+      text: options.initialMessage?.trim() || profile.greetingLocal,
+      confirmLabel: primaryChip?.label,
+      onConfirm: primaryChip?.onClick,
+      onCancel: options.onClose,
+    });
   };
 
   private handleOpenEncyclopedia = (entryId?: string): void => {
@@ -846,8 +1182,12 @@ export class UIScene extends Phaser.Scene {
     } else {
       this.checklistOpen = false;
       this.checklistPanel.setVisible(false);
+      this.caritoState = null;
       this.closeDialog(false);
       this.closeEncyclopedia();
+      if (chatOverlay.isOpen()) {
+        chatOverlay.close();
+      }
     }
   };
 
@@ -855,7 +1195,9 @@ export class UIScene extends Phaser.Scene {
     const bus = this.game.events;
     bus.on('ui:toast', this.handleToast);
     bus.on('ui:dialog', this.handleDialog);
+    bus.on('ui:carito-subuh', this.handleCaritoSubuh);
     bus.on('ui:close-dialog', this.handleCloseDialog);
+    bus.on('ui:open-chat', this.handleOpenChat);
     bus.on('ui:open-encyclopedia', this.handleOpenEncyclopedia);
     bus.on('ui:toggle-encyclopedia', this.handleToggleEncyclopedia);
     bus.on('ui:sipak-hud', this.handleSipakHud);
@@ -866,7 +1208,9 @@ export class UIScene extends Phaser.Scene {
     const bus = this.game.events;
     bus.off('ui:toast', this.handleToast);
     bus.off('ui:dialog', this.handleDialog);
+    bus.off('ui:carito-subuh', this.handleCaritoSubuh);
     bus.off('ui:close-dialog', this.handleCloseDialog);
+    bus.off('ui:open-chat', this.handleOpenChat);
     bus.off('ui:open-encyclopedia', this.handleOpenEncyclopedia);
     bus.off('ui:toggle-encyclopedia', this.handleToggleEncyclopedia);
     bus.off('ui:sipak-hud', this.handleSipakHud);
@@ -900,14 +1244,14 @@ export class UIScene extends Phaser.Scene {
   }
 
   private isModalOpen(): boolean {
-    return this.encycOpen || this.currentDialog !== null;
+    return this.encycOpen || this.currentDialog !== null || chatOverlay.isOpen();
   }
 
   private syncModalRegistry(): void {
     const open = this.isModalOpen();
     this.registry.set('uiModalOpen', open);
     if (this.hotbarContainer) {
-      this.hotbarContainer.setVisible(this.currentDialog === null);
+      this.hotbarContainer.setVisible(this.currentDialog === null && !chatOverlay.isOpen());
     }
     if (this.hotbarNameText) {
       this.hotbarNameText.setVisible(!open);
@@ -921,11 +1265,18 @@ export class UIScene extends Phaser.Scene {
     isActive: boolean,
     baseX: number,
     baseY: number,
-    requestSeq: number
+    requestSeq: number,
+    animType: PortraitAnimType = 'none'
   ): void {
-    const safeExpr = expression.trim().toLowerCase() || 'neutral';
+    const safeExpr = isNpcId(charId)
+      ? resolveNpcExpression(charId, expression)
+      : expression.trim().toLowerCase() || 'neutral';
     const texKey = `dialog-${charId}-${safeExpr}`;
     const url = `assets/dialog/${charId}/${safeExpr}.png`;
+
+    const isRightSlot = img === this.dialogRightPortrait;
+    const keepVisibleWhileLoading =
+      img.visible && (!isRightSlot || this.dialogRightPortraitChar === charId);
 
     const display = (key: string) => {
       if (!this.currentDialog || this.dialogRequestSeq !== requestSeq) return;
@@ -939,10 +1290,18 @@ export class UIScene extends Phaser.Scene {
       const maxW = 190;
       const scale = Math.min(targetH / natH, maxW / natW);
       img.setDisplaySize(Math.round(natW * scale), Math.round(natH * scale));
+      this.tweens.killTweensOf(img);
       img.setPosition(baseX, baseY);
+      img.setAngle(0);
       img.setTint(isActive ? 0xffffff : 0x999999);
       img.setAlpha(isActive ? 1 : 0.88);
       img.setVisible(true);
+      if (isRightSlot) {
+        this.dialogRightPortraitChar = charId;
+      }
+      if (animType !== 'none') {
+        this.playPortraitAnimation(img, baseX, baseY, animType);
+      }
     };
 
     if (this.textures.exists(texKey)) {
@@ -950,7 +1309,9 @@ export class UIScene extends Phaser.Scene {
       return;
     }
 
-    img.setVisible(false);
+    if (!keepVisibleWhileLoading) {
+      img.setVisible(false);
+    }
 
     const onComplete = (loadedKey: string) => {
       if (loadedKey !== texKey) return;
@@ -962,7 +1323,7 @@ export class UIScene extends Phaser.Scene {
       if (file.key !== texKey) return;
       cleanup();
       if (safeExpr !== 'neutral') {
-        this.applyPortrait(img, charId, 'neutral', isActive, baseX, baseY, requestSeq);
+        this.applyPortrait(img, charId, 'neutral', isActive, baseX, baseY, requestSeq, animType);
       }
     };
 
@@ -979,10 +1340,510 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
+  private playPortraitAnimation(
+    img: Phaser.GameObjects.Image,
+    baseX: number,
+    baseY: number,
+    animType: PortraitAnimType
+  ): void {
+    this.tweens.killTweensOf(img);
+    img.setPosition(baseX, baseY);
+    img.setAngle(0);
+
+    if (animType === 'bounce') {
+      this.tweens.add({
+        targets: img,
+        y: baseY - 9,
+        duration: 140,
+        ease: 'Sine.easeOut',
+        yoyo: true,
+        onComplete: () => {
+          img.setPosition(baseX, baseY);
+        },
+      });
+      return;
+    }
+
+    if (animType === 'shake' || animType === 'twist') {
+      const amp = animType === 'twist' ? 8 : 5;
+      const stepMs = animType === 'twist' ? 45 : 42;
+      const offsets = [-amp, amp, -Math.round(amp * 0.7), Math.round(amp * 0.7), -2, 0];
+      let idx = 0;
+
+      const runNext = () => {
+        if (!img.scene || !img.visible) {
+          img.setPosition(baseX, baseY);
+          return;
+        }
+        if (idx >= offsets.length) {
+          img.setPosition(baseX, baseY);
+          img.setAngle(0);
+          return;
+        }
+        const dx = offsets[idx++];
+        this.tweens.add({
+          targets: img,
+          x: baseX + dx,
+          angle: dx === 0 ? 0 : dx > 0 ? 1.5 : -1.5,
+          duration: stepMs,
+          ease: 'Sine.easeInOut',
+          onComplete: runNext,
+        });
+      };
+      runNext();
+    }
+  }
+
+  private getAnimationForExpression(rawExpr?: string | null, resolvedExpr?: string): PortraitAnimType {
+    const raw = (rawExpr ?? '').trim().toLowerCase();
+    const res = (resolvedExpr ?? '').trim().toLowerCase();
+    if (BOUNCE_EXPRESSIONS.has(raw) || BOUNCE_EXPRESSIONS.has(res)) {
+      return 'bounce';
+    }
+    if (SHAKE_EXPRESSIONS.has(raw) || SHAKE_EXPRESSIONS.has(res)) {
+      return 'shake';
+    }
+    return 'none';
+  }
+
+  private applyDialogLayoutMode(isNpcMode: boolean): void {
+    if (isNpcMode) {
+      this.dialogBg.setPosition(126, 238);
+      this.dialogBg.setSize(388, 116).setScale(1, 1).updateDisplayOrigin();
+      if (this.dialogBg.input?.hitArea instanceof Phaser.Geom.Rectangle) {
+        this.dialogBg.input.hitArea.setSize(388, 116);
+      }
+      this.dialogMarawaStrip.setVisible(true);
+
+      this.dialogSpeakerTag.setPosition(134, 226);
+      this.dialogSpeakerText.setPosition(141, 228);
+
+      this.dialogSocialGroup.setVisible(true);
+      this.dialogBodyText.setPosition(136, 261);
+      this.dialogBodyText.setWordWrapWidth(368, true);
+
+      this.dialogProgressText.setPosition(506, 229);
+      this.dialogCancelBtn.setVisible(false);
+      this.dialogConfirmBtn.setVisible(false);
+    } else {
+      this.dialogBg.setPosition(128, 284);
+      this.dialogBg.setSize(384, 66).setScale(1, 1).updateDisplayOrigin();
+      if (this.dialogBg.input?.hitArea instanceof Phaser.Geom.Rectangle) {
+        this.dialogBg.input.hitArea.setSize(384, 66);
+      }
+      this.dialogMarawaStrip.setVisible(false);
+
+      this.dialogSpeakerTag.setPosition(138, 275);
+      this.dialogSpeakerText.setPosition(144, 277);
+
+      this.dialogSocialGroup.setVisible(false);
+      this.dialogBodyText.setPosition(140, 294);
+      this.dialogBodyText.setWordWrapWidth(360, true);
+      this.dialogBodyText.setFontSize('8.5px');
+      this.dialogBodyText.setLineSpacing(3);
+      this.dialogBodyText.setColor('#f7ecd2');
+
+      this.dialogProgressText.setPosition(504, 288);
+      this.dialogCancelBtn.setVisible(true);
+    }
+  }
+
+  private updateSpeakerTagWidth(): void {
+    const minW = this.currentDialogNpcId ? 76 : 128;
+    const maxW = this.currentDialogNpcId ? 150 : 210;
+    const desiredW = Math.min(maxW, Math.max(minW, Math.ceil(this.dialogSpeakerText.width + 14)));
+    this.dialogSpeakerTag.setSize(desiredW, 15).setScale(1, 1).updateDisplayOrigin();
+
+    if (this.currentDialogNpcId) {
+      const sukuX = this.dialogSpeakerTag.x + desiredW + 5;
+      this.dialogSukuBg.setPosition(sukuX, 227);
+      this.dialogSukuText.setPosition(sukuX + 5, 229);
+      const sukuW = Math.max(46, Math.ceil(this.dialogSukuText.width + 10));
+      this.dialogSukuBg.setSize(sukuW, 13).setScale(1, 1).updateDisplayOrigin();
+    }
+  }
+
+  private refreshDialogSocialHeader(overrideState?: NpcSocialState, llmMode?: string): void {
+    const npcId = this.currentDialogNpcId;
+    if (!npcId) return;
+    const profile = getNpcProfile(npcId);
+    if (!profile) return;
+
+    const state = overrideState ?? socialState.getState(npcId);
+    if (llmMode !== undefined) {
+      this.dialogLastLlmMode = llmMode;
+    }
+
+    // Suku badge (Nadya pre-reveal: ???, post-reveal: Chaniago (Sasuku))
+    if (profile.sukuHidden && !state.sukuRevealed) {
+      this.dialogSukuText.setText('Suku: ???');
+      this.dialogSukuText.setColor('#cbd5e1');
+      this.dialogSukuBg.setFillStyle(0x1f2733, 0.96);
+      this.dialogSukuBg.setStrokeStyle(1, 0x94a3b8);
+    } else if (profile.sukuHidden && state.sukuRevealed) {
+      this.dialogSukuText.setText(`${profile.suku} (Sasuku)`);
+      this.dialogSukuText.setColor('#fecaca');
+      this.dialogSukuBg.setFillStyle(0x5c1414, 0.96);
+      this.dialogSukuBg.setStrokeStyle(1, 0xef4444);
+    } else {
+      this.dialogSukuText.setText(`Suku: ${profile.suku}`);
+      this.dialogSukuText.setColor('#f6d179');
+      this.dialogSukuBg.setFillStyle(0x2c1b12, 0.96);
+      this.dialogSukuBg.setStrokeStyle(1, 0xd9a441);
+    }
+    this.updateSpeakerTagWidth();
+
+    // Attitude tier
+    const tier = socialState.getAttitudeTier(state.friendship);
+    const tierColorNum = Phaser.Display.Color.HexStringToColor(tier.color).color;
+    this.dialogTierDot.setFillStyle(tierColorNum, 1);
+    this.dialogTierText.setText(tier.label);
+    this.dialogTierText.setColor(tier.color);
+
+    // Friendship bar (-50..100 mapped to 0..48px)
+    const friendPct = Phaser.Math.Clamp(
+      (state.friendship - FRIENDSHIP_MIN) / (FRIENDSHIP_MAX - FRIENDSHIP_MIN),
+      0.04,
+      1
+    );
+    const fillW = Math.max(2, Math.round(48 * friendPct));
+    this.dialogFriendFill.setSize(fillW, 3).setScale(1, 1).updateDisplayOrigin();
+    this.dialogFriendFill.setFillStyle(state.friendship < 0 ? 0xf87171 : 0x4ade80, 1);
+    this.dialogFriendVal.setText(state.friendship.toFixed(1));
+    this.dialogFriendVal.setColor(state.friendship < 0 ? '#fca5a5' : '#f8f1e5');
+
+    // Affection bar (only if romanceable && !sukuRevealed)
+    const showAffection = profile.romanceable && !state.sukuRevealed;
+    this.dialogAffectionGroup.setVisible(showAffection);
+    if (showAffection) {
+      const affPct = Phaser.Math.Clamp(state.affection / 100, 0, 1);
+      const affW = Math.round(44 * affPct);
+      this.dialogAffFill.setSize(affW, 3).setScale(1, 1).updateDisplayOrigin();
+      this.dialogAffVal.setText(state.affection.toFixed(1));
+    }
+
+    // Subtle AI / Carito Subuh mode indicator
+    if (this.caritoState) {
+      if (this.caritoState.phase === 'story') {
+        this.dialogAiStatusText.setText('Carito Subuh');
+        this.dialogAiStatusText.setColor('#ffd875');
+      } else if (this.caritoState.phase === 'question') {
+        this.dialogAiStatusText.setText('Refleksi Subuh');
+        this.dialogAiStatusText.setColor('#ffd875');
+      } else {
+        this.dialogAiStatusText.setText('Carito Selesai');
+        this.dialogAiStatusText.setColor('#86efac');
+      }
+    } else if (this.dialogLastLlmMode === 'offline_fallback') {
+      this.dialogAiStatusText.setText('Mode Lokal');
+      this.dialogAiStatusText.setColor('#b89f82');
+    } else if (this.dialogInAiChat) {
+      this.dialogAiStatusText.setText('AI Aktif');
+      this.dialogAiStatusText.setColor('#86efac');
+    } else {
+      this.dialogAiStatusText.setText('Ngobrol AI');
+      this.dialogAiStatusText.setColor('#c9a86a');
+    }
+  }
+
+  private buildNpcDockChips(stateOverride?: NpcSocialState): ChatActionChip[] {
+    const payload = this.currentDialog;
+    const npcId = this.currentDialogNpcId;
+    if (!payload || !npcId) return [];
+
+    const state = stateOverride ?? socialState.getState(npcId);
+    const chips: ChatActionChip[] = [];
+
+    const hasMoreLines =
+      !this.dialogInAiChat && this.dialogLineIndex < this.dialogLines.length - 1;
+    if (hasMoreLines) {
+      chips.push({
+        label: `Lanjut (${this.dialogLineIndex + 1}/${this.dialogLines.length})`,
+        variant: 'secondary',
+        onClick: () => {
+          audioEngine.sfxInteract();
+          this.advanceDialogLine();
+        },
+      });
+    }
+
+    if (payload.onConfirm) {
+      chips.push({
+        label: payload.confirmLabel ?? 'Mulai',
+        variant: 'primary',
+        onClick: () => {
+          audioEngine.sfxInteract();
+          this.confirmDialogActionNow();
+        },
+      });
+    }
+
+    if (npcId === 'nadya' && !state.sukuRevealed) {
+      chips.push({
+        label: '? Tanya Suku',
+        variant: 'suku',
+        onClick: () => {
+          if (this.dialogChatBusy) return;
+          void this.handleDialogChatSubmit('Eh Nad, ngomong-ngomong suku kamu apa?');
+        },
+      });
+    }
+
+    chips.push({
+      label: 'ESC Tutup',
+      variant: 'close',
+      onClick: () => {
+        this.closeDialog(false);
+      },
+    });
+
+    return chips;
+  }
+
+  private syncNpcDockChips(stateOverride?: NpcSocialState): void {
+    if (!this.currentDialogNpcId || !chatOverlay.isOpen()) return;
+    chatOverlay.updateChips(this.buildNpcDockChips(stateOverride));
+  }
+
+  private applyDialogBodyFormatting(text: string): void {
+    if (!this.currentDialogNpcId) {
+      this.dialogBodyText.setFontSize('8.5px');
+      this.dialogBodyText.setLineSpacing(3);
+      return;
+    }
+    const len = text.length;
+    if (len > 220) {
+      this.dialogBodyText.setFontSize('7.2px');
+      this.dialogBodyText.setLineSpacing(2);
+    } else if (len > 155) {
+      this.dialogBodyText.setFontSize('7.8px');
+      this.dialogBodyText.setLineSpacing(2.2);
+    } else {
+      this.dialogBodyText.setFontSize('8.5px');
+      this.dialogBodyText.setLineSpacing(2.5);
+    }
+  }
+
+  private stopThinkingIndicator(): void {
+    if (this.dialogThinkingTimer) {
+      this.dialogThinkingTimer.remove(false);
+      this.dialogThinkingTimer = null;
+    }
+  }
+
+  private startThinkingIndicator(npcName: string, customBaseText?: string): void {
+    this.stopTypewriter();
+    this.stopThinkingIndicator();
+    const baseText = customBaseText ?? `${npcName} sedang berpikir`;
+    this.dialogBodyText.setFontSize('8.5px');
+    this.dialogBodyText.setLineSpacing(2.5);
+    this.dialogBodyText.setColor('#d8c39e');
+    let dots = 1;
+    this.dialogBodyText.setText(`${baseText}.`);
+    this.dialogThinkingTimer = this.time.addEvent({
+      delay: 320,
+      loop: true,
+      callback: () => {
+        dots = (dots % 3) + 1;
+        this.dialogBodyText.setText(`${baseText}${'.'.repeat(dots)}`);
+      },
+    });
+  }
+
+  private stopTypewriter(): void {
+    if (this.dialogTypewriterTimer) {
+      this.dialogTypewriterTimer.remove(false);
+      this.dialogTypewriterTimer = null;
+    }
+  }
+
+  private finishTypewriterImmediately(): void {
+    this.stopTypewriter();
+    if (this.dialogTypewriterFullText) {
+      this.dialogBodyText.setColor('#f7ecd2');
+      this.dialogBodyText.setText(this.dialogTypewriterFullText);
+    }
+  }
+
+  private startTypewriter(fullText: string): void {
+    this.stopThinkingIndicator();
+    this.stopTypewriter();
+    const cleaned = fullText.trim() || '...';
+    this.dialogTypewriterFullText = cleaned;
+    this.applyDialogBodyFormatting(cleaned);
+    this.dialogBodyText.setColor('#f7ecd2');
+    this.dialogBodyText.setText('');
+
+    const charsPerTick = cleaned.length > 160 ? 3 : cleaned.length > 90 ? 2 : 1;
+    let cursor = 0;
+
+    this.dialogTypewriterTimer = this.time.addEvent({
+      delay: 18,
+      loop: true,
+      callback: () => {
+        cursor = Math.min(cleaned.length, cursor + charsPerTick);
+        this.dialogBodyText.setText(cleaned.slice(0, cursor));
+        if (cursor >= cleaned.length) {
+          this.stopTypewriter();
+        }
+      },
+    });
+  }
+
+  private spawnDialogDamagePopup(
+    label: string,
+    variant: 'pos' | 'neg' | 'affection' | 'twist',
+    offsetIndex = 0
+  ): void {
+    const colorMap: Record<typeof variant, { fill: string; stroke: string; size: string }> = {
+      pos: { fill: '#4ade80', stroke: '#0b2613', size: '10px' },
+      neg: { fill: '#ff6b6b', stroke: '#2c0808', size: '10px' },
+      affection: { fill: '#ff7eb6', stroke: '#330a1e', size: '10px' },
+      twist: { fill: '#ffe4e6', stroke: '#881337', size: '13px' },
+    };
+
+    const style = colorMap[variant];
+    const startX = variant === 'twist' ? 320 : 518;
+    const startY = variant === 'twist' ? 174 : 158 + offsetIndex * 18;
+
+    const txt = this.add
+      .text(startX, startY, label, {
+        fontFamily: 'monospace',
+        fontSize: style.size,
+        color: style.fill,
+        stroke: style.stroke,
+        strokeThickness: variant === 'twist' ? 4 : 3,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 0.5)
+      .setScale(0.72)
+      .setAlpha(0);
+
+    this.dialogPopupContainer.add(txt);
+
+    this.tweens.add({
+      targets: txt,
+      alpha: 1,
+      scale: variant === 'twist' ? 1.15 : 1.06,
+      y: startY - 8,
+      duration: 200,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        this.tweens.add({
+          targets: txt,
+          y: startY - (variant === 'twist' ? 38 : 28),
+          alpha: 0,
+          scale: 0.96,
+          delay: variant === 'twist' ? 1400 : 750,
+          duration: 500,
+          ease: 'Sine.easeIn',
+          onComplete: () => {
+            txt.destroy();
+          },
+        });
+      },
+    });
+  }
+
+  private triggerSasukuTwistEffect(): void {
+    // Crimson flash across screen
+    this.tweens.killTweensOf(this.dialogFlashOverlay);
+    this.dialogFlashOverlay.setAlpha(0.46);
+    this.tweens.add({
+      targets: this.dialogFlashOverlay,
+      alpha: 0,
+      duration: 680,
+      ease: 'Cubic.easeOut',
+    });
+
+    // Dramatic shake on dialog box
+    this.tweens.killTweensOf(this.dialogContainer);
+    this.dialogContainer.setPosition(0, 0);
+    const shakes = [-6, 6, -5, 5, -3, 3, 0];
+    let idx = 0;
+    const nextShake = () => {
+      if (idx >= shakes.length) {
+        this.dialogContainer.setPosition(0, 0);
+        return;
+      }
+      const dx = shakes[idx++];
+      this.tweens.add({
+        targets: this.dialogContainer,
+        x: dx,
+        duration: 46,
+        onComplete: nextShake,
+      });
+    };
+    nextShake();
+
+    // Giant -80 ♥ (SASUKU!) banner above dialog box
+    const banner = this.add.container(320, 168).setAlpha(0).setScale(0.75);
+    const bg = this.add
+      .rectangle(0, 0, 294, 44, 0x5c0c0c, 0.96)
+      .setStrokeStyle(2, 0xfca5a5);
+    const title = this.add
+      .text(0, -8, '-80 ♥ (SASUKU!)', {
+        fontFamily: 'monospace',
+        fontSize: '13px',
+        color: '#fef2f2',
+        stroke: '#2a0404',
+        strokeThickness: 3,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+    const sub = this.add
+      .text(0, 10, 'Nadya bersuku Chaniago — Terlarang dalam Adat!', {
+        fontFamily: 'monospace',
+        fontSize: '7.5px',
+        color: '#fde68a',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+
+    banner.add([bg, title, sub]);
+    this.dialogPopupContainer.add(banner);
+
+    this.tweens.add({
+      targets: banner,
+      alpha: 1,
+      scale: 1,
+      duration: 240,
+      ease: 'Back.easeOut',
+      onComplete: () => {
+        this.tweens.add({
+          targets: banner,
+          alpha: 0,
+          y: 152,
+          delay: 2100,
+          duration: 450,
+          ease: 'Sine.easeIn',
+          onComplete: () => banner.destroy(),
+        });
+      },
+    });
+  }
+
+  private cancelDialogChatActivity(): void {
+    this.stopThinkingIndicator();
+    this.stopTypewriter();
+    this.dialogTypewriterFullText = '';
+    if (this.dialogChatAbort) {
+      this.dialogChatAbort.abort();
+      this.dialogChatAbort = null;
+    }
+    this.dialogSessionHistory = [];
+    this.dialogInAiChat = false;
+    this.dialogChatBusy = false;
+    this.dialogLastLlmMode = undefined;
+  }
+
   private openDialog(payload: DialogPayload): void {
     if (this.encycOpen) {
       this.closeEncyclopedia();
     }
+    this.cancelDialogChatActivity();
+    this.caritoState = null;
+
     this.currentDialog = payload;
     this.dialogLines =
       payload.lines && payload.lines.length > 0
@@ -992,9 +1853,75 @@ export class UIScene extends Phaser.Scene {
     this.dialogRequestSeq += 1;
     const seq = this.dialogRequestSeq;
 
+    const npcId = payload.npcId ?? resolveCharacterIdFromSpeaker(payload.speaker);
+    const validNpcId: NpcId | null = npcId && isNpcId(npcId) ? npcId : null;
+    this.currentDialogNpcId = validNpcId;
+    this.dialogRightPortraitChar = null;
+
+    if (validNpcId) {
+      socialState.markMet(validNpcId);
+      this.registry.set('activeDialogNpcId', validNpcId);
+      audioEngine.setFootsteps(false);
+    } else {
+      this.registry.set('activeDialogNpcId', null);
+    }
+
+    this.applyDialogLayoutMode(validNpcId !== null);
     this.renderDialogLine(seq);
     this.dialogContainer.setVisible(true);
+
+    if (validNpcId) {
+      const profile = getNpcProfile(validNpcId);
+      this.refreshDialogSocialHeader();
+      chatOverlay.open({
+        npcId: validNpcId,
+        npcName: profile?.name ?? payload.speaker,
+        canvas: this.game.canvas,
+        logicalBounds: NPC_DIALOG_DOCK_BOUNDS,
+        chips: this.buildNpcDockChips(),
+        autoFocus: this.dialogLines.length <= 1 && !payload.onConfirm,
+        onSubmit: (msg) => {
+          void this.handleDialogChatSubmit(msg);
+        },
+        onEscape: () => {
+          this.closeDialog(false);
+        },
+        onFocusChange: (focused) => {
+          if (focused) {
+            this.input.keyboard?.disableGlobalCapture();
+            this.input.keyboard?.resetKeys();
+          } else {
+            this.input.keyboard?.enableGlobalCapture();
+          }
+        },
+      });
+    } else {
+      chatOverlay.close();
+      this.input.keyboard?.enableGlobalCapture();
+    }
+
     this.syncModalRegistry();
+  }
+
+  private advanceDialogLine(): void {
+    if (!this.currentDialog || this.dialogInAiChat) return;
+    if (this.dialogLineIndex >= this.dialogLines.length - 1) return;
+    this.dialogLineIndex += 1;
+    this.dialogRequestSeq += 1;
+    this.renderDialogLine(this.dialogRequestSeq);
+    if (this.currentDialogNpcId) {
+      this.syncNpcDockChips();
+    }
+  }
+
+  private confirmDialogActionNow(): void {
+    if (!this.currentDialog) return;
+    const dlg = this.currentDialog;
+    this.teardownDialogVisuals();
+    this.syncModalRegistry();
+    if (dlg.onConfirm) {
+      dlg.onConfirm();
+    }
   }
 
   private renderDialogLine(seq: number): void {
@@ -1005,25 +1932,34 @@ export class UIScene extends Phaser.Scene {
 
     const total = this.dialogLines.length;
     const isLast = this.dialogLineIndex >= total - 1;
+    const isNpcMode = this.currentDialogNpcId !== null;
 
+    this.stopThinkingIndicator();
+    this.stopTypewriter();
     this.dialogSpeakerText.setText(line.speaker);
+    this.updateSpeakerTagWidth();
+    this.applyDialogBodyFormatting(line.text);
+    this.dialogBodyText.setColor('#f7ecd2');
     this.dialogBodyText.setText(line.text);
+    this.dialogTypewriterFullText = line.text;
 
-    if (total > 1) {
+    if (total > 1 && !this.dialogInAiChat) {
       this.dialogProgressText.setText(`${this.dialogLineIndex + 1}/${total}`);
       this.dialogProgressText.setVisible(true);
     } else {
       this.dialogProgressText.setVisible(false);
     }
 
-    if (isLast && payload.onConfirm) {
-      this.dialogConfirmBtn.setVisible(true);
-      this.dialogConfirmLabel.setText(`[E] ${payload.confirmLabel ?? 'Lanjut'}`);
-    } else if (!isLast) {
-      this.dialogConfirmBtn.setVisible(true);
-      this.dialogConfirmLabel.setText('[E] Lanjut');
-    } else {
-      this.dialogConfirmBtn.setVisible(false);
+    if (!isNpcMode) {
+      if (isLast && payload.onConfirm) {
+        this.dialogConfirmBtn.setVisible(true);
+        this.dialogConfirmLabel.setText(`[E] ${payload.confirmLabel ?? 'Lanjut'}`);
+      } else if (!isLast) {
+        this.dialogConfirmBtn.setVisible(true);
+        this.dialogConfirmLabel.setText('[E] Lanjut');
+      } else {
+        this.dialogConfirmBtn.setVisible(false);
+      }
     }
 
     const npcId = payload.npcId ?? resolveCharacterIdFromSpeaker(payload.speaker);
@@ -1064,29 +2000,249 @@ export class UIScene extends Phaser.Scene {
       );
     } else {
       this.dialogRightPortrait.setVisible(false);
+      this.dialogRightPortraitChar = null;
     }
+  }
+
+  private async handleDialogChatSubmit(playerMessage: string): Promise<void> {
+    const npcId = this.currentDialogNpcId;
+    if (!this.currentDialog || !npcId || this.dialogChatBusy) return;
+    const profile = getNpcProfile(npcId);
+    if (!profile) return;
+
+    const sanitized = playerMessage.trim();
+    if (!sanitized) return;
+
+    // Seed sessionHistory with the NPC's currently shown line on first AI turn
+    if (!this.dialogInAiChat) {
+      const openingText =
+        this.dialogTypewriterFullText ||
+        this.dialogLines[this.dialogLineIndex]?.text ||
+        profile.greetingLocal;
+      if (openingText) {
+        this.dialogSessionHistory.push({ role: 'assistant', content: openingText });
+      }
+      this.dialogInAiChat = true;
+      this.dialogProgressText.setVisible(false);
+      this.syncNpcDockChips();
+    }
+
+    // Snapshot prior turns BEFORE appending the current user message so
+    // server/index.ts does not receive duplicate consecutive user turns.
+    const historyForRequest = this.dialogSessionHistory.slice(-6);
+
+    this.dialogChatBusy = true;
+    chatOverlay.setBusy(true);
+    this.dialogSpeakerText.setText(profile.name);
+    this.updateSpeakerTagWidth();
+    this.startThinkingIndicator(profile.name);
+
+    // Keep NPC focused on right side while thinking
+    this.dialogLeftPortrait.setTint(0x999999).setAlpha(0.88);
+    this.dialogRightPortrait.setTint(0xffffff).setAlpha(1);
+
+    const requestSeq = this.dialogRequestSeq;
+    const abortController = new AbortController();
+    this.dialogChatAbort = abortController;
+
+    const currentSnapshot = socialState.getState(npcId);
+
+    let res;
+    try {
+      res = await requestNpcChat({
+        npcId,
+        playerMessage: sanitized,
+        worldContext: {
+          day: gameState.day,
+          timePhase: gameState.timeOfDay,
+          timeOfDay: gameState.timeOfDay,
+          location: gameState.location,
+        },
+        socialStateSnapshot: currentSnapshot,
+        sessionHistory: historyForRequest,
+        signal: abortController.signal,
+      });
+    } catch {
+      // Aborted when dialog closed — exit silently
+      return;
+    } finally {
+      if (this.dialogChatAbort === abortController) {
+        this.dialogChatAbort = null;
+      }
+    }
+
+    // Ignore stale response if dialog closed or switched NPC mid-flight
+    if (
+      !this.currentDialog ||
+      this.currentDialogNpcId !== npcId ||
+      this.dialogRequestSeq !== requestSeq
+    ) {
+      return;
+    }
+
+    const updatedState = socialState.applyServerUpdate(npcId, res);
+    this.refreshDialogSocialHeader(updatedState, res.llmMode);
+    this.syncNpcDockChips(updatedState);
+
+    const replyText = res.reply?.trim() || '...';
+    this.dialogSessionHistory.push(
+      { role: 'user', content: sanitized },
+      { role: 'assistant', content: replyText }
+    );
+    if (this.dialogSessionHistory.length > 6) {
+      this.dialogSessionHistory = this.dialogSessionHistory.slice(-6);
+    }
+
+    const twistTriggered = isTwistEventActive(res.twistEvent);
+    const resolvedExpr = resolveNpcExpression(
+      npcId,
+      twistTriggered ? 'surprised' : (res.expression ?? 'neutral')
+    );
+    const animType: PortraitAnimType = twistTriggered
+      ? 'twist'
+      : this.getAnimationForExpression(res.expression, resolvedExpr);
+
+    this.applyPortrait(
+      this.dialogLeftPortrait,
+      'rizal',
+      twistTriggered ? 'surprised' : 'neutral',
+      false,
+      84,
+      360,
+      requestSeq
+    );
+
+    this.applyPortrait(
+      this.dialogRightPortrait,
+      npcId,
+      resolvedExpr,
+      true,
+      556,
+      360,
+      requestSeq,
+      animType
+    );
+
+    this.dialogSpeakerText.setText(profile.name);
+    this.updateSpeakerTagWidth();
+    this.startTypewriter(replyText);
+    audioEngine.sfxInteract();
+
+    // Floating damage pop-ups right above/beside the NPC portrait
+    let popupIdx = 0;
+    const scoreDelta = typeof res.scoreDelta === 'number' ? res.scoreDelta : 0;
+    if (scoreDelta > 0) {
+      this.spawnDialogDamagePopup(formatSignedDelta(scoreDelta), 'pos', popupIdx++);
+    } else if (scoreDelta < 0) {
+      const isSumbang =
+        res.socialImpact === 'SUMBANG' ||
+        res.socialImpact === 'SUMBANG_BERAT' ||
+        scoreDelta <= -2.5;
+      const label = isSumbang
+        ? `${formatSignedDelta(scoreDelta)} SUMBANG`
+        : formatSignedDelta(scoreDelta);
+      this.spawnDialogDamagePopup(label, 'neg', popupIdx++);
+    }
+
+    const affDelta = typeof res.affectionDelta === 'number' ? res.affectionDelta : 0;
+    if (!twistTriggered && affDelta !== 0) {
+      this.spawnDialogDamagePopup(
+        `${formatSignedDelta(affDelta)} ♥`,
+        affDelta > 0 ? 'affection' : 'neg',
+        popupIdx++
+      );
+    }
+
+    if (twistTriggered) {
+      this.triggerSasukuTwistEffect();
+      this.time.delayedCall(1100, () => {
+        if (
+          this.currentDialog &&
+          this.currentDialogNpcId === npcId &&
+          this.dialogRequestSeq === requestSeq
+        ) {
+          const awkwardExpr = resolveNpcExpression(npcId, 'awkward');
+          this.applyPortrait(
+            this.dialogRightPortrait,
+            npcId,
+            awkwardExpr,
+            true,
+            556,
+            360,
+            requestSeq,
+            'shake'
+          );
+        }
+      });
+    }
+
+    this.dialogChatBusy = false;
+    chatOverlay.setBusy(false);
+    chatOverlay.focusInput();
+  }
+
+  private teardownDialogVisuals(): void {
+    this.cancelDialogChatActivity();
+    chatOverlay.close();
+    this.input.keyboard?.enableGlobalCapture();
+
+    this.tweens.killTweensOf(this.dialogLeftPortrait);
+    this.tweens.killTweensOf(this.dialogRightPortrait);
+    this.tweens.killTweensOf(this.dialogContainer);
+    this.dialogContainer.setPosition(0, 0);
+    this.dialogLeftPortrait.setPosition(84, 360).setAngle(0).setVisible(false);
+    this.dialogRightPortrait.setPosition(556, 360).setAngle(0).setVisible(false);
+    this.dialogRightPortraitChar = null;
+
+    this.currentDialog = null;
+    this.currentDialogNpcId = null;
+    this.caritoState = null;
+    this.dialogLines = [];
+    this.dialogLineIndex = 0;
+    this.dialogRequestSeq += 1;
+    this.dialogProgressText.setVisible(false);
+    this.dialogSocialGroup.setVisible(false);
+    this.dialogMarawaStrip.setVisible(false);
+    this.dialogContainer.setVisible(false);
+    this.registry.set('activeDialogNpcId', null);
   }
 
   private closeDialog(confirmed: boolean): void {
     if (!this.currentDialog) return;
+
+    if (this.caritoState) {
+      if (this.dialogTypewriterTimer) {
+        this.finishTypewriterImmediately();
+        return;
+      }
+      if (this.caritoState.phase === 'story') {
+        if (confirmed) {
+          this.advanceCaritoStory();
+        }
+        return;
+      }
+      if (this.caritoState.phase === 'question') {
+        return;
+      }
+      if (this.caritoState.phase === 'resolved') {
+        this.finishCaritoSubuh();
+        return;
+      }
+    }
+
     const dlg = this.currentDialog;
 
     // Multi-line conversation: [E] advances to the next line first.
-    if (confirmed && this.dialogLineIndex < this.dialogLines.length - 1) {
-      this.dialogLineIndex += 1;
-      this.dialogRequestSeq += 1;
-      this.renderDialogLine(this.dialogRequestSeq);
+    if (
+      confirmed &&
+      !this.dialogInAiChat &&
+      this.dialogLineIndex < this.dialogLines.length - 1
+    ) {
+      this.advanceDialogLine();
       return;
     }
 
-    this.currentDialog = null;
-    this.dialogLines = [];
-    this.dialogLineIndex = 0;
-    this.dialogRequestSeq += 1;
-    this.dialogLeftPortrait.setVisible(false);
-    this.dialogRightPortrait.setVisible(false);
-    this.dialogProgressText.setVisible(false);
-    this.dialogContainer.setVisible(false);
+    this.teardownDialogVisuals();
     this.syncModalRegistry();
 
     if (confirmed && dlg.onConfirm) {
@@ -1094,6 +2250,541 @@ export class UIScene extends Phaser.Scene {
     } else if (!confirmed && dlg.onCancel) {
       dlg.onCancel();
     }
+  }
+
+  // ── Carito Subuh (Unified inside the exact same NPC Dialog Box) ────────────
+  private openCaritoSubuh(payload: CaritoSubuhPayload): void {
+    if (!payload?.entry) return;
+    if (this.encycOpen) {
+      this.closeEncyclopedia();
+    }
+    this.cancelDialogChatActivity();
+    chatOverlay.close();
+    this.input.keyboard?.enableGlobalCapture();
+
+    const { entry, day, onComplete } = payload;
+    const rawLines = Array.isArray(entry.lines) ? entry.lines : [];
+    const lines: DialogLine[] =
+      rawLines.length > 0
+        ? rawLines.map((line) => {
+            const lowerSpk = (line.speaker || '').trim().toLowerCase();
+            const isRizal = line.npcId === 'rizal' || lowerSpk === 'rizal';
+            return {
+              speaker: line.speaker || 'Datuak Rajo Mudo',
+              text: line.text,
+              expression: line.expression ?? 'explaining',
+              side: isRizal ? 'left' : 'right',
+            };
+          })
+        : [
+            {
+              speaker: 'Datuak Rajo Mudo',
+              text: entry.title || 'Carito Subuh hari ini.',
+              expression: 'explaining',
+              side: 'right',
+            },
+          ];
+
+    this.caritoState = {
+      entry,
+      day,
+      phase: 'story',
+      attempt: 0,
+      onComplete,
+    };
+
+    this.currentDialog = {
+      speaker: 'Datuak Rajo Mudo',
+      npcId: 'datuak_rajo_mudo',
+      npcExpression: lines[0]?.expression ?? 'explaining',
+      text: lines[0]?.text ?? '',
+      lines,
+    };
+    this.dialogLines = lines;
+    this.dialogLineIndex = 0;
+    this.dialogRequestSeq += 1;
+    const seq = this.dialogRequestSeq;
+
+    this.currentDialogNpcId = 'datuak_rajo_mudo';
+    this.dialogRightPortraitChar = null;
+
+    socialState.markMet('datuak_rajo_mudo');
+    this.registry.set('activeDialogNpcId', 'datuak_rajo_mudo');
+    audioEngine.setFootsteps(false);
+
+    this.applyDialogLayoutMode(true);
+    this.refreshDialogSocialHeader();
+    this.renderDialogLine(seq);
+
+    // Phase A: hide free-chat input; show [E] Lanjut button inside the same dialog box
+    this.dialogCancelBtn.setVisible(false);
+    this.dialogConfirmBtn.setVisible(true);
+    this.dialogConfirmLabel.setText('[E] Lanjut');
+
+    this.dialogContainer.setVisible(true);
+    this.syncModalRegistry();
+  }
+
+  private advanceCaritoStory(): void {
+    if (!this.caritoState || this.caritoState.phase !== 'story') return;
+
+    if (this.dialogLineIndex < this.dialogLines.length - 1) {
+      this.dialogLineIndex += 1;
+      this.dialogRequestSeq += 1;
+      this.renderDialogLine(this.dialogRequestSeq);
+      this.dialogCancelBtn.setVisible(false);
+      this.dialogConfirmBtn.setVisible(true);
+      this.dialogConfirmLabel.setText(
+        this.dialogLineIndex >= this.dialogLines.length - 1 ? '[E] Pertanyaan' : '[E] Lanjut'
+      );
+      return;
+    }
+
+    this.enterCaritoQuestionPhase();
+  }
+
+  private buildCaritoDockChips(): ChatActionChip[] {
+    const state = this.caritoState;
+    if (!state || state.phase !== 'question') return [];
+
+    const chips: ChatActionChip[] = [
+      {
+        label: 'Carito Subuh — Ketik Jawaban',
+        variant: 'secondary',
+        onClick: () => {
+          chatOverlay.focusInput();
+        },
+      },
+    ];
+
+    if (state.attempt >= 1) {
+      chips.push({
+        label: 'Dengar Kesimpulan',
+        variant: 'primary',
+        onClick: () => {
+          if (this.dialogChatBusy) return;
+          audioEngine.sfxInteract();
+          this.triggerCaritoSoftGate();
+        },
+      });
+    }
+
+    return chips;
+  }
+
+  private enterCaritoQuestionPhase(): void {
+    const state = this.caritoState;
+    if (!state) return;
+
+    state.phase = 'question';
+    this.dialogRequestSeq += 1;
+    const seq = this.dialogRequestSeq;
+
+    this.dialogProgressText.setVisible(false);
+    this.dialogCancelBtn.setVisible(false);
+    this.dialogConfirmBtn.setVisible(false);
+
+    this.dialogSpeakerText.setText('Datuak Rajo Mudo');
+    this.updateSpeakerTagWidth();
+    this.refreshDialogSocialHeader();
+
+    this.applyPortrait(
+      this.dialogLeftPortrait,
+      'rizal',
+      'thinking',
+      false,
+      84,
+      360,
+      seq
+    );
+    this.applyPortrait(
+      this.dialogRightPortrait,
+      'datuak_rajo_mudo',
+      resolveNpcExpression('datuak_rajo_mudo', 'explaining'),
+      true,
+      556,
+      360,
+      seq
+    );
+
+    this.startTypewriter(state.entry.question);
+
+    chatOverlay.open({
+      npcId: 'datuak_rajo_mudo',
+      npcName: 'Datuak Rajo Mudo',
+      canvas: this.game.canvas,
+      logicalBounds: NPC_DIALOG_DOCK_BOUNDS,
+      chips: this.buildCaritoDockChips(),
+      autoFocus: true,
+      placeholder: 'Jawab pertanyaan Datuak dengan bahasamu sendiri...',
+      submitLabel: 'Jawab',
+      onSubmit: (answer) => {
+        void this.handleCaritoAnswerSubmit(answer);
+      },
+      onEscape: () => {
+        // No ESC-skip during active Carito Subuh reflective question
+      },
+      onFocusChange: (focused) => {
+        if (focused) {
+          this.input.keyboard?.disableGlobalCapture();
+          this.input.keyboard?.resetKeys();
+        } else {
+          this.input.keyboard?.enableGlobalCapture();
+        }
+      },
+    });
+    this.syncModalRegistry();
+  }
+
+  private evaluateCaritoAnswerLocal(
+    entry: CaritoSubuhEntry,
+    playerAnswer: string
+  ): CaritoEvalResponse {
+    const answer = playerAnswer.trim();
+    if (answer.length < 6) {
+      return {
+        verdict: 'RETRY',
+        feedback:
+          entry.retryHint ||
+          'Jawabanmu masih terlalu singkat, Ijal. Coba renungkan lagi pesan Carito Subuh tadi dan jawab dengan bahasamu sendiri.',
+        friendshipDelta: 0,
+        expression: 'thinking',
+        llmMode: 'offline_fallback',
+      };
+    }
+
+    const normalize = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 3);
+
+    const stopWords = new Set([
+      'yang',
+      'dan',
+      'atau',
+      'untuk',
+      'dari',
+      'dengan',
+      'pada',
+      'adalah',
+      'itu',
+      'ini',
+      'kita',
+      'akan',
+      'bisa',
+      'harus',
+      'tidak',
+      'juga',
+      'dalam',
+      'agar',
+      'karena',
+      'sebagai',
+    ]);
+
+    const expectedSource = `${entry.topic} ${(entry.expectedPoints ?? []).join(' ')}`;
+    const themeWords = normalize(expectedSource).filter((w) => !stopWords.has(w));
+    const answerTokens = normalize(answer);
+    const answerWords = new Set(answerTokens);
+
+    const wisdomKeywords = [
+      'adat',
+      'sopan',
+      'santun',
+      'hormat',
+      'hargai',
+      'alam',
+      'guru',
+      'belajar',
+      'rendah',
+      'hati',
+      'musyawarah',
+      'mufakat',
+      'gotong',
+      'royong',
+      'bersama',
+      'tanggung',
+      'jawab',
+      'jujur',
+      'syarak',
+      'agama',
+      'surau',
+      'keluarga',
+      'suku',
+      'sasuku',
+      'ibu',
+      'matrilineal',
+      'kaum',
+      'nagari',
+      'rantau',
+      'disiplin',
+      'sabar',
+      'tolong',
+      'menolong',
+      'budi',
+      'pekerti',
+      'malu',
+    ];
+
+    let themeHits = 0;
+    for (const w of themeWords) {
+      if (answerWords.has(w)) themeHits++;
+    }
+
+    let wisdomHits = 0;
+    for (const w of wisdomKeywords) {
+      if (answerWords.has(w)) wisdomHits++;
+    }
+
+    const wordCount = answerTokens.length;
+
+    if (
+      themeHits >= 2 ||
+      (themeHits >= 1 && wordCount >= 6) ||
+      (wisdomHits >= 2 && wordCount >= 7)
+    ) {
+      return {
+        verdict: 'PASS',
+        feedback:
+          'Rancak bana, Ijal! Pemahamanmu tepat mengena pada inti petuah adat. Datuak bangga melihatmu benar-benar menyimak Carito Subuh.',
+        friendshipDelta: 3.0,
+        expression: 'proud',
+        llmMode: 'offline_fallback',
+      };
+    }
+
+    if (themeHits >= 1 || wisdomHits >= 1 || wordCount >= 5) {
+      return {
+        verdict: 'PARTIAL',
+        feedback:
+          'Arah pikiranmu sudah cukup baik, Ijal. Terus renungkan dan amalkan nilai adat itu dalam keseharianmu di nagari.',
+        friendshipDelta: 1.0,
+        expression: 'happy',
+        llmMode: 'offline_fallback',
+      };
+    }
+
+    return {
+      verdict: 'RETRY',
+      feedback:
+        entry.retryHint ||
+        'Hmm, sepertinya masih agak meleset dari hikmah cerita tadi, Ijal. Coba pikirkan lagi nilai kebaikan atau adat yang Datuak tekankan.',
+      friendshipDelta: 0,
+      expression: 'thinking',
+      llmMode: 'offline_fallback',
+    };
+  }
+
+  private async handleCaritoAnswerSubmit(playerAnswer: string): Promise<void> {
+    const state = this.caritoState;
+    if (!state || state.phase !== 'question' || this.dialogChatBusy) return;
+
+    const sanitized = playerAnswer.trim().slice(0, 400);
+    if (!sanitized) return;
+
+    this.dialogChatBusy = true;
+    chatOverlay.setBusy(true);
+    this.dialogSpeakerText.setText('Datuak Rajo Mudo');
+    this.updateSpeakerTagWidth();
+    this.startThinkingIndicator('Datuak', 'Datuak menyimak jawabanmu');
+
+    this.dialogLeftPortrait.setTint(0x999999).setAlpha(0.88);
+    this.dialogRightPortrait.setTint(0xffffff).setAlpha(1);
+
+    const requestSeq = this.dialogRequestSeq;
+    const abortController = new AbortController();
+    this.dialogChatAbort = abortController;
+    const timeoutId = window.setTimeout(() => abortController.abort(), 15000);
+
+    let result: CaritoEvalResponse;
+    try {
+      const response = await fetch('/api/carito-eval', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: abortController.signal,
+        body: JSON.stringify({
+          day: state.day,
+          topic: state.entry.topic,
+          question: state.entry.question,
+          expectedPoints: state.entry.expectedPoints,
+          expectedTheme: `${state.entry.topic}. ${(state.entry.expectedPoints ?? []).join('; ')}`,
+          playerAnswer: sanitized,
+          attempt: state.attempt,
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      const data = (await response.json()) as Partial<CaritoEvalResponse>;
+      const rawVerdict = String(data.verdict ?? '').trim().toUpperCase();
+      if (rawVerdict === 'PASS' || rawVerdict === 'PARTIAL' || rawVerdict === 'RETRY') {
+        result = {
+          verdict: rawVerdict,
+          feedback: typeof data.feedback === 'string' && data.feedback.trim()
+            ? data.feedback.trim()
+            : this.evaluateCaritoAnswerLocal(state.entry, sanitized).feedback,
+          friendshipDelta:
+            typeof data.friendshipDelta === 'number' && Number.isFinite(data.friendshipDelta)
+              ? data.friendshipDelta
+              : rawVerdict === 'PASS'
+                ? 3.0
+                : rawVerdict === 'PARTIAL'
+                  ? 1.0
+                  : 0,
+          expression: typeof data.expression === 'string' ? data.expression : undefined,
+          llmMode: typeof data.llmMode === 'string' ? data.llmMode : 'llm',
+        };
+      } else {
+        result = this.evaluateCaritoAnswerLocal(state.entry, sanitized);
+      }
+    } catch {
+      if (!this.caritoState || this.dialogRequestSeq !== requestSeq) {
+        window.clearTimeout(timeoutId);
+        return;
+      }
+      result = this.evaluateCaritoAnswerLocal(state.entry, sanitized);
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (this.dialogChatAbort === abortController) {
+        this.dialogChatAbort = null;
+      }
+    }
+
+    if (!this.caritoState || this.dialogRequestSeq !== requestSeq) {
+      return;
+    }
+
+    audioEngine.sfxInteract();
+
+    if (result.verdict === 'PASS') {
+      const delta = result.friendshipDelta > 0 ? result.friendshipDelta : 3.0;
+      const updated = socialState.applyServerUpdate('datuak_rajo_mudo', {
+        scoreDelta: delta,
+        memoryWorthy: `Menjawab Carito Subuh Hari ${state.day} (${state.entry.title}) dengan baik.`,
+      });
+      this.refreshDialogSocialHeader(updated, result.llmMode);
+      this.spawnDialogDamagePopup(formatSignedDelta(delta), 'pos', 0);
+
+      const expr = resolveNpcExpression('datuak_rajo_mudo', result.expression ?? 'proud');
+      this.enterCaritoResolvedPhase(result.feedback, expr, 'bounce');
+      return;
+    }
+
+    if (result.verdict === 'PARTIAL') {
+      const delta = result.friendshipDelta > 0 ? result.friendshipDelta : 1.0;
+      const updated = socialState.applyServerUpdate('datuak_rajo_mudo', {
+        scoreDelta: delta,
+      });
+      this.refreshDialogSocialHeader(updated, result.llmMode);
+      this.spawnDialogDamagePopup(formatSignedDelta(delta), 'pos', 0);
+
+      const expr = resolveNpcExpression('datuak_rajo_mudo', result.expression ?? 'happy');
+      this.enterCaritoResolvedPhase(result.feedback, expr, 'bounce');
+      return;
+    }
+
+    // RETRY verdict
+    state.attempt += 1;
+    if (state.attempt >= 2) {
+      this.triggerCaritoSoftGate();
+      return;
+    }
+
+    const retryText = result.feedback || state.entry.retryHint;
+    this.applyPortrait(
+      this.dialogRightPortrait,
+      'datuak_rajo_mudo',
+      resolveNpcExpression('datuak_rajo_mudo', 'thinking'),
+      true,
+      556,
+      360,
+      requestSeq
+    );
+    this.startTypewriter(retryText);
+
+    this.dialogChatBusy = false;
+    chatOverlay.setBusy(false);
+    chatOverlay.updateChips(this.buildCaritoDockChips());
+    chatOverlay.focusInput();
+  }
+
+  private triggerCaritoSoftGate(): void {
+    const state = this.caritoState;
+    if (!state) return;
+
+    const conclusion =
+      state.entry.softGateConclusion ||
+      'Tidak apa-apa, Ijal. Pelan-pelan saja meresapi petuah adat Minang. Mari kita jalani hari ini dengan hati yang lapang.';
+    this.enterCaritoResolvedPhase(
+      conclusion,
+      resolveNpcExpression('datuak_rajo_mudo', 'explaining'),
+      'none'
+    );
+  }
+
+  private enterCaritoResolvedPhase(
+    feedbackText: string,
+    expression: string,
+    animType: PortraitAnimType
+  ): void {
+    const state = this.caritoState;
+    if (!state) return;
+
+    state.phase = 'resolved';
+    this.dialogChatBusy = false;
+    chatOverlay.close();
+    this.input.keyboard?.enableGlobalCapture();
+
+    this.dialogRequestSeq += 1;
+    const seq = this.dialogRequestSeq;
+
+    this.dialogSpeakerText.setText('Datuak Rajo Mudo');
+    this.updateSpeakerTagWidth();
+    this.refreshDialogSocialHeader();
+
+    this.applyPortrait(
+      this.dialogLeftPortrait,
+      'rizal',
+      animType === 'bounce' ? 'happy' : 'neutral',
+      false,
+      84,
+      360,
+      seq
+    );
+    this.applyPortrait(
+      this.dialogRightPortrait,
+      'datuak_rajo_mudo',
+      expression,
+      true,
+      556,
+      360,
+      seq,
+      animType
+    );
+
+    this.startTypewriter(feedbackText);
+    this.dialogCancelBtn.setVisible(false);
+    this.dialogConfirmBtn.setVisible(true);
+    this.dialogConfirmLabel.setText('[E] Selesai');
+    this.syncModalRegistry();
+  }
+
+  private finishCaritoSubuh(): void {
+    const state = this.caritoState;
+    if (!state) return;
+
+    const { onComplete, day, entry } = state;
+    this.caritoState = null;
+    this.teardownDialogVisuals();
+    this.syncModalRegistry();
+
+    this.game.events.emit('surau:carito-done', {
+      day,
+      entryId: entry.id,
+    });
+    onComplete?.();
   }
 
   private openEncyclopedia(entryId?: string): void {

@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { gameState } from '../state/GameState';
 import { getCultureEntry } from '../data/cultureData';
 import { LANDMARKS } from '../data/outdoorLayout';
+import { DIALOGUES } from '../data/dialogues';
+import type { CharacterId } from '../data/characters';
 import { audioEngine } from '../audio/AudioEngine';
 
 interface MuseumHotspot {
@@ -11,19 +13,31 @@ interface MuseumHotspot {
   y: number;
   radius: number;
   cultureId?: string;
+  npcId?: CharacterId;
+  npcName?: string;
+  dialogueKey?: string;
   isExit?: boolean;
-  isWallFrame?: boolean;
   promptY?: number;
   starBadge?: Phaser.GameObjects.Text;
 }
 
-// Fits 100% cleanly inside the HUD safe band (screenY 74..288, screenX 90..550)
-const ROOM_W = 460;
-const ROOM_H = 214;
-const CAM_OFFSET_X = 90;
-const CAM_OFFSET_Y = 74;
+interface IndoorNpcVisual {
+  id: CharacterId;
+  sprite: Phaser.GameObjects.Sprite;
+  label: Phaser.GameObjects.Text;
+  x: number;
+  y: number;
+}
+
+// Proportional to cropped interior-rumah-gadang.jpg (960x619, aspect 1.5509)
+// Fits cleanly inside the HUD safe band (screenY 48..308, screenX 118..522)
+const ROOM_W = 404;
+const ROOM_H = 260;
 const WALK_SPEED = 94;
 const SPRINT_SPEED = 138;
+
+const nx = (pct: number): number => Math.round(ROOM_W * pct);
+const ny = (pct: number): number => Math.round(ROOM_H * pct);
 
 export class RumahGadangScene extends Phaser.Scene {
   private player!: Phaser.Physics.Arcade.Sprite;
@@ -41,6 +55,7 @@ export class RumahGadangScene extends Phaser.Scene {
 
   private hotspots: MuseumHotspot[] = [];
   private nearestHotspot: MuseumHotspot | null = null;
+  private npcs: IndoorNpcVisual[] = [];
   private promptBox!: Phaser.GameObjects.Container;
   private promptText!: Phaser.GameObjects.Text;
   private promptBg!: Phaser.GameObjects.Rectangle;
@@ -56,6 +71,7 @@ export class RumahGadangScene extends Phaser.Scene {
     this.transitioning = false;
     this.hotspots = [];
     this.nearestHotspot = null;
+    this.npcs = [];
 
     gameState.setLocation('Rumah Gadang');
     if (this.scene.isActive('UIScene')) {
@@ -63,16 +79,16 @@ export class RumahGadangScene extends Phaser.Scene {
     }
 
     this.cameras.main.setBackgroundColor('#120a07');
-    this.cameras.main.setZoom(2).centerOn(320 - CAM_OFFSET_X, 180 - CAM_OFFSET_Y);
+    this.cameras.main.setZoom(2).centerOn(ROOM_W / 2, ROOM_H / 2 + 2);
     this.cameras.main.fadeIn(300, 14, 9, 7);
 
-    this.physics.world.setBounds(16, 68, ROOM_W - 32, ROOM_H - 78);
+    this.physics.world.setBounds(nx(0.025), ny(0.305), nx(0.95), ny(0.49));
     this.walls = this.physics.add.staticGroup();
 
-    this.drawInteriorBase();
-    this.buildTonggakTuoPillars();
-    this.buildCulturalObjects();
-    this.buildExitStairs();
+    this.buildInteriorMapAndColliders();
+    this.buildCulturalHotspots();
+    this.buildIndoorNpcs();
+    this.buildExitHotspot();
     this.buildPlayer();
     this.buildPrompt();
     this.setupInput();
@@ -85,6 +101,7 @@ export class RumahGadangScene extends Phaser.Scene {
     this.refreshUnlockedBadges();
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
       if (this.unsubscribeState) {
         this.unsubscribeState();
         this.unsubscribeState = null;
@@ -98,311 +115,205 @@ export class RumahGadangScene extends Phaser.Scene {
     this.walls.add(rect);
   }
 
-  private drawInteriorBase(): void {
-    const g = this.add.graphics().setDepth(0);
-
-    // Outer carved timber frame
-    g.fillStyle(0x2a160c);
-    g.fillRect(0, 0, ROOM_W, ROOM_H);
-    g.lineStyle(2, 0xc8993a, 0.85);
-    g.strokeRect(1, 1, ROOM_W - 2, ROOM_H - 2);
-
-    // Hardwood floor planks
-    for (let y = 66; y < ROOM_H - 8; y += 12) {
-      const shade = ((y / 12) | 0) % 2 === 0 ? 0x623b23 : 0x58341e;
-      g.fillStyle(shade);
-      g.fillRect(14, y, ROOM_W - 28, 11);
-      g.fillStyle(0x422514);
-      g.fillRect(14, y + 11, ROOM_W - 28, 1);
-      for (let x = 34 + (((y / 12) | 0) % 2) * 30; x < ROOM_W - 20; x += 60) {
-        g.fillStyle(0x3a2011);
-        g.fillRect(x, y, 1, 11);
-      }
-    }
-
-    // Center ceremonial Minang Songket runner carpet
-    const cx = ROOM_W / 2;
-    g.fillStyle(0x7c1919);
-    g.fillRect(cx - 38, 76, 76, 122);
-    g.lineStyle(2, 0xd8a83c);
-    g.strokeRect(cx - 36, 78, 72, 118);
-    g.fillStyle(0xe0b443);
-    for (let cy = 92; cy <= 184; cy += 22) {
-      g.fillTriangle(cx, cy - 4, cx + 5, cy, cx, cy + 4);
-      g.fillTriangle(cx, cy - 4, cx - 5, cy, cx, cy + 4);
-    }
-
-    // Back carved wood wall (y: 8..66)
-    g.fillStyle(0x3d2113);
-    g.fillRect(14, 8, ROOM_W - 28, 58);
-    g.fillStyle(0x4d2a18);
-    g.fillRect(18, 16, ROOM_W - 36, 44);
-
-    // Ukiran Minang crimson & gold valance (Tabir) along top
-    g.fillStyle(0x8e1c1c);
-    g.fillRect(14, 8, ROOM_W - 28, 9);
-    g.fillStyle(0xe5b842);
-    for (let x = 20; x < ROOM_W - 24; x += 16) {
-      g.fillTriangle(x, 17, x + 8, 21, x + 16, 17);
-    }
-
-    // Wainscoting trim
-    g.fillStyle(0x28140b);
-    g.fillRect(14, 62, ROOM_W - 28, 5);
-    g.fillStyle(0xc8993a);
-    g.fillRect(14, 61, ROOM_W - 28, 1);
-
-    // Side windows with Nagari green view
-    const drawSideWindow = (wx: number, wy: number) => {
-      g.fillStyle(0x24130a);
-      g.fillRect(wx, wy, 10, 38);
-      g.fillStyle(0x6fb87c);
-      g.fillRect(wx + 2, wy + 4, 6, 30);
-      g.fillStyle(0x4a2815);
-      g.fillRect(wx + 2, wy + 18, 6, 3);
-    };
-    drawSideWindow(4, 142);
-    drawSideWindow(ROOM_W - 14, 142);
-
-    // Subtle gallery plaque header
+  private buildInteriorMapAndColliders(): void {
     this.add
-      .text(cx, 9, 'GALERI BUDAYA & PAHLAWAN MINANGKABAU', {
-        fontFamily: 'monospace',
-        fontSize: '7px',
-        color: '#ffe599',
-        fontStyle: 'bold',
-      })
-      .setOrigin(0.5, 0)
-      .setDepth(2);
+      .image(0, 0, 'interior-rumah-gadang')
+      .setOrigin(0, 0)
+      .setDisplaySize(ROOM_W, ROOM_H)
+      .setDepth(0);
 
-    // Room wall colliders
-    this.addStaticCollider(0, 0, ROOM_W, 68);
-    this.addStaticCollider(0, 0, 16, ROOM_H);
-    this.addStaticCollider(ROOM_W - 16, 0, 16, ROOM_H);
-    this.addStaticCollider(0, ROOM_H - 10, cx - 28, 10);
-    this.addStaticCollider(cx + 28, ROOM_H - 10, ROOM_W - (cx + 28), 10);
+    // Outer perimeter walls (bottom wall leaves doorway gap at x: 0.455..0.545)
+    this.addStaticCollider(0, 0, ROOM_W, ny(0.305));
+    this.addStaticCollider(0, 0, nx(0.025), ROOM_H);
+    this.addStaticCollider(nx(0.975), 0, nx(0.025), ROOM_H);
+    this.addStaticCollider(0, ny(0.725), nx(0.455), ny(0.275));
+    this.addStaticCollider(nx(0.545), ny(0.725), ROOM_W - nx(0.545), ny(0.275));
+
+    // Left side serving table & dining mat low table
+    this.addStaticCollider(nx(0.02), ny(0.43), nx(0.045), ny(0.13));
+    this.addStaticCollider(nx(0.125), ny(0.46), nx(0.07), ny(0.08));
+
+    // 4 Tonggak Tuo wooden pillars (foot-only colliders)
+    this.addStaticCollider(nx(0.27), ny(0.39), nx(0.025), ny(0.045));
+    this.addStaticCollider(nx(0.27), ny(0.60), nx(0.025), ny(0.045));
+    this.addStaticCollider(nx(0.705), ny(0.39), nx(0.025), ny(0.045));
+    this.addStaticCollider(nx(0.705), ny(0.60), nx(0.025), ny(0.045));
+
+    // Right raised Anjuang railings (stairs open at x: 0.825..0.885) & displays
+    this.addStaticCollider(nx(0.755), ny(0.555), nx(0.07), ny(0.07));
+    this.addStaticCollider(nx(0.885), ny(0.555), nx(0.09), ny(0.08));
+    this.addStaticCollider(nx(0.77), ny(0.30), nx(0.13), ny(0.04));
+    this.addStaticCollider(nx(0.775), ny(0.38), nx(0.085), ny(0.065));
+    this.addStaticCollider(nx(0.88), ny(0.36), nx(0.095), ny(0.15));
   }
 
-  private buildTonggakTuoPillars(): void {
-    const pillarXs = [104, 174, 286, 356];
-    const baseY = 136;
-
-    pillarXs.forEach((px) => {
-      const container = this.add.container(px, baseY).setDepth(baseY);
-      const pg = this.add.graphics();
-
-      // Pillar shadow
-      pg.fillStyle(0x1a0d07, 0.45);
-      pg.fillEllipse(0, 2, 24, 9);
-
-      // Stone & carved timber plinth
-      pg.fillStyle(0x4a3b31);
-      pg.fillRect(-9, -7, 18, 9);
-      pg.fillStyle(0xd8a83c);
-      pg.fillRect(-8, -9, 16, 3);
-
-      // Tall wooden shaft (extends upward so player walks behind naturally)
-      pg.fillStyle(0x522a16);
-      pg.fillRect(-7, -62, 14, 54);
-      pg.fillStyle(0x6d3b21);
-      pg.fillRect(-4, -62, 4, 54);
-      pg.fillStyle(0x3a1c0d);
-      pg.fillRect(3, -62, 4, 54);
-
-      // Gold carved Minang bands on pillar
-      pg.fillStyle(0xe0b243);
-      pg.fillRect(-7, -52, 14, 3);
-      pg.fillRect(-7, -30, 14, 3);
-      pg.fillStyle(0x9b1c1c);
-      pg.fillRect(-7, -49, 14, 3);
-
-      // Capital beam
-      pg.fillStyle(0x3a1b0e);
-      pg.fillRect(-10, -66, 20, 5);
-
-      container.add(pg);
-
-      // Foot-only collider at pillar base
-      this.addStaticCollider(px - 7, baseY - 6, 14, 8);
-    });
-
-    // Mark the inner-left Tonggak Tuo as interactive hotspot
-    const badge = this.createUnlockStar(174, baseY - 70);
-    this.hotspots.push({
-      id: 'tonggak_tuo',
-      label: 'Tiang & Ukiran Tonggak Tuo',
-      x: 174,
-      y: baseY,
-      radius: 34,
-      cultureId: 'tonggak_tuo',
-      promptY: baseY - 76,
-      starBadge: badge,
-    });
-  }
-
-  private buildCulturalObjects(): void {
-    // 1. Lemari Pakaian Adat (Left side)
-    const lemariX = 48;
-    const lemariY = 122;
-    const lemari = this.add.container(lemariX, lemariY).setDepth(lemariY);
-    const lg = this.add.graphics();
-    lg.fillStyle(0x1f1008, 0.45);
-    lg.fillRect(-22, -3, 44, 8);
-    lg.fillStyle(0x4b2614);
-    lg.fillRect(-20, -40, 40, 42);
-    lg.lineStyle(1.5, 0xd8a83c);
-    lg.strokeRect(-20, -40, 40, 42);
-    lg.fillStyle(0x261714);
-    lg.fillRect(-15, -35, 30, 30);
-    lemari.add(lg);
-    if (this.textures.exists('culture-pakaian_adat')) {
-      const mini = this.add.image(0, -20, 'culture-pakaian_adat').setDisplaySize(24, 24);
-      lemari.add(mini);
-    }
-    this.addStaticCollider(lemariX - 20, lemariY - 10, 40, 12);
-    this.hotspots.push({
-      id: 'pakaian_adat',
-      label: 'Lemari Pakaian Adat',
-      x: lemariX,
-      y: lemariY,
-      radius: 40,
-      cultureId: 'pakaian_adat',
-      promptY: lemariY - 48,
-      starBadge: this.createUnlockStar(lemariX, lemariY - 44),
-    });
-
-    // 2-7. 6 Bingkai Foto Pahlawan Minang evenly spaced along back wall (all well inside safe band)
-    const heroes: Array<{ id: string; label: string; x: number }> = [
-      { id: 'hero_hatta', label: 'Foto Bung Hatta', x: 86 },
-      { id: 'hero_bonjol', label: 'Foto Tuanku Imam Bonjol', x: 144 },
-      { id: 'hero_rasuna', label: 'Foto H.R. Rasuna Said', x: 202 },
-      { id: 'hero_rohana', label: 'Foto Rohana Kudus', x: 258 },
-      { id: 'hero_agus_salim', label: 'Foto H. Agus Salim', x: 316 },
-      { id: 'hero_sjahrir', label: 'Foto Sutan Sjahrir', x: 374 },
+  private buildCulturalHotspots(): void {
+    // 6 Hero portraits along the real back wall
+    const heroes: Array<{ id: string; label: string; px: number }> = [
+      { id: 'hero_hatta', label: 'Foto Bung Hatta', px: 0.075 },
+      { id: 'hero_bonjol', label: 'Foto Tuanku Imam Bonjol', px: 0.225 },
+      { id: 'hero_rasuna', label: 'Foto H.R. Rasuna Said', px: 0.33 },
+      { id: 'hero_rohana', label: 'Foto Rohana Kudus', px: 0.385 },
+      { id: 'hero_agus_salim', label: 'Foto H. Agus Salim', px: 0.615 },
+      { id: 'hero_sjahrir', label: 'Foto Sutan Sjahrir', px: 0.67 },
     ];
 
     heroes.forEach((h) => {
-      const frame = this.add.container(h.x, 42).setDepth(5);
-      const fg = this.add.graphics();
-      fg.fillStyle(0x2a140a);
-      fg.fillRect(-14, -15, 28, 30);
-      fg.lineStyle(1.5, 0xe2b44b);
-      fg.strokeRect(-13, -14, 26, 28);
-      frame.add(fg);
-
-      const texKey = `culture-${h.id}`;
-      if (this.textures.exists(texKey)) {
-        const img = this.add.image(0, 0, texKey).setDisplaySize(22, 22);
-        frame.add(img);
-      }
-
+      const hx = nx(h.px);
       this.hotspots.push({
         id: h.id,
         label: h.label,
-        x: h.x,
-        y: 78,
-        radius: 27,
+        x: hx,
+        y: ny(0.32),
+        radius: 22,
         cultureId: h.id,
-        isWallFrame: true,
-        promptY: 14,
-        starBadge: this.createUnlockStar(h.x, 23),
+        promptY: ny(0.08),
+        starBadge: this.createUnlockStar(hx, ny(0.11)),
       });
     });
 
-    // 8. Meja Carano & Sirih (Center ceremonial table between inner pillars)
-    const caranoX = ROOM_W / 2;
-    const caranoY = 136;
-    const carano = this.add.container(caranoX, caranoY).setDepth(caranoY);
-    const cg = this.add.graphics();
-    cg.fillStyle(0x190c06, 0.45);
-    cg.fillEllipse(0, 4, 48, 14);
-    cg.fillStyle(0x522a16);
-    cg.fillRect(-20, -16, 40, 18);
-    cg.fillStyle(0x8e1c1c);
-    cg.fillRect(-18, -14, 36, 12);
-    cg.lineStyle(1, 0xe5b842);
-    cg.strokeRect(-18, -14, 36, 12);
-    carano.add(cg);
-    if (this.textures.exists('culture-carano_sirih')) {
-      carano.add(this.add.image(0, -12, 'culture-carano_sirih').setDisplaySize(20, 20));
-    }
-    this.addStaticCollider(caranoX - 20, caranoY - 10, 40, 12);
+    // 7. Carano & Sirih on the left dining mat
     this.hotspots.push({
       id: 'carano_sirih',
-      label: 'Meja Carano & Sirih',
-      x: caranoX,
-      y: caranoY,
-      radius: 34,
+      label: 'Carano & Hidangan Adat',
+      x: nx(0.16),
+      y: ny(0.5),
+      radius: 30,
       cultureId: 'carano_sirih',
-      promptY: caranoY - 34,
-      starBadge: this.createUnlockStar(caranoX, caranoY - 26),
+      promptY: ny(0.36),
+      starBadge: this.createUnlockStar(nx(0.16), ny(0.41)),
     });
 
-    // 9. Alat Musik Tradisional (Right side rack: Talempong, Saluang, Gandang)
-    const musikX = 412;
-    const musikY = 122;
-    const musik = this.add.container(musikX, musikY).setDepth(musikY);
-    const mg = this.add.graphics();
-    mg.fillStyle(0x1f1008, 0.45);
-    mg.fillRect(-22, -2, 44, 8);
-    mg.fillStyle(0x4e2715);
-    mg.fillRect(-20, -34, 40, 36);
-    mg.lineStyle(1.5, 0xd8a83c);
-    mg.strokeRect(-20, -34, 40, 36);
-    mg.fillStyle(0x7c1919);
-    mg.fillRect(-16, -30, 32, 22);
-    musik.add(mg);
-    if (this.textures.exists('culture-alat_musik')) {
-      musik.add(this.add.image(0, -19, 'culture-alat_musik').setDisplaySize(26, 26));
-    }
-    this.addStaticCollider(musikX - 20, musikY - 10, 40, 12);
+    // 8. Tonggak Tuo inner-left pillar
+    this.hotspots.push({
+      id: 'tonggak_tuo',
+      label: 'Tiang & Ukiran Tonggak Tuo',
+      x: nx(0.283),
+      y: ny(0.62),
+      radius: 26,
+      cultureId: 'tonggak_tuo',
+      promptY: ny(0.44),
+      starBadge: this.createUnlockStar(nx(0.283), ny(0.48)),
+    });
+
+    // 9. Pakaian Adat on right raised Anjuang
+    this.hotspots.push({
+      id: 'pakaian_adat',
+      label: 'Pakaian Adat Minangkabau',
+      x: nx(0.835),
+      y: ny(0.36),
+      radius: 28,
+      cultureId: 'pakaian_adat',
+      promptY: ny(0.13),
+      starBadge: this.createUnlockStar(nx(0.835), ny(0.17)),
+    });
+
+    // 10. Alat Musik Tradisional (Talempong, Saluang, Gandang) on right Anjuang
     this.hotspots.push({
       id: 'alat_musik',
       label: 'Alat Musik Tradisional',
-      x: musikX,
-      y: musikY,
-      radius: 40,
+      x: nx(0.855),
+      y: ny(0.49),
+      radius: 28,
       cultureId: 'alat_musik',
-      promptY: musikY - 44,
-      starBadge: this.createUnlockStar(musikX, musikY - 40),
+      promptY: ny(0.32),
+      starBadge: this.createUnlockStar(nx(0.82), ny(0.36)),
     });
   }
 
-  private buildExitStairs(): void {
-    const cx = ROOM_W / 2;
-    const g = this.add.graphics().setDepth(2);
-    g.fillStyle(0x3a1f12);
-    g.fillRect(cx - 26, ROOM_H - 14, 52, 14);
-    g.fillStyle(0xc99838);
-    g.fillRect(cx - 24, ROOM_H - 12, 48, 2);
-    g.fillRect(cx - 24, ROOM_H - 7, 48, 2);
-    g.fillRect(cx - 24, ROOM_H - 3, 48, 1);
+  private buildIndoorNpcs(): void {
+    const specs: Array<{
+      id: CharacterId;
+      name: string;
+      dialogueKey: string;
+      x: number;
+      y: number;
+    }> = [
+      {
+        id: 'datuak_rajo_mudo',
+        name: 'Datuak Rajo Mudo',
+        dialogueKey: 'npc_datuak',
+        x: nx(0.5),
+        y: ny(0.48),
+      },
+      {
+        id: 'anduang_ros',
+        name: 'Anduang Ros',
+        dialogueKey: 'npc_anduang',
+        x: nx(0.16),
+        y: ny(0.64),
+      },
+      {
+        id: 'aulia',
+        name: 'Aulia',
+        dialogueKey: 'npc_aulia',
+        x: nx(0.765),
+        y: ny(0.67),
+      },
+    ];
 
+    for (const spec of specs) {
+      const sprite = this.add.sprite(spec.x, spec.y, spec.id, 24).setOrigin(0.5, 1).setDepth(spec.y);
+      if (this.anims.exists(`${spec.id}-idle`)) {
+        sprite.anims.play(`${spec.id}-idle`, true);
+      }
+
+      const label = this.add
+        .text(Math.round(spec.x), Math.round(spec.y - 44), spec.name, {
+          fontFamily: 'monospace',
+          fontSize: '7px',
+          color: '#fff6da',
+          stroke: '#1e110a',
+          strokeThickness: 3,
+          fontStyle: 'bold',
+        })
+        .setOrigin(0.5, 1)
+        .setDepth(550)
+        .setVisible(false);
+
+      this.npcs.push({ id: spec.id, sprite, label, x: spec.x, y: spec.y });
+
+      this.hotspots.push({
+        id: `npc_${spec.id}`,
+        label: `Bicara dengan ${spec.name}`,
+        x: spec.x,
+        y: spec.y,
+        radius: 30,
+        npcId: spec.id,
+        npcName: spec.name,
+        dialogueKey: spec.dialogueKey,
+        promptY: Math.max(14, spec.y - 54),
+      });
+    }
+  }
+
+  private buildExitHotspot(): void {
+    const cx = ROOM_W / 2;
     this.add
-      .text(cx, ROOM_H - 20, '▼ KELUAR', {
+      .text(cx, ny(0.72), '▼ KELUAR', {
         fontFamily: 'monospace',
-        fontSize: '7px',
+        fontSize: '6.5px',
         color: '#ffe082',
         stroke: '#1a0e08',
         strokeThickness: 2,
       })
       .setOrigin(0.5)
-      .setDepth(3);
+      .setDepth(10);
 
     this.hotspots.push({
       id: 'exit_rumah_gadang',
       label: 'Keluar ke Nagari',
       x: cx,
-      y: ROOM_H - 10,
-      radius: 20,
+      y: ny(0.755),
+      radius: 22,
       isExit: true,
-      promptY: ROOM_H - 58,
+      promptY: ny(0.64),
     });
   }
 
   private createUnlockStar(x: number, y: number): Phaser.GameObjects.Text {
-    return this.add
-      .text(Math.round(x), Math.round(y), '★', {
+    const star = this.add
+      .text(Math.round(x), Math.round(y), '✦', {
         fontFamily: 'monospace',
         fontSize: '9px',
         color: '#ffd84d',
@@ -411,6 +322,18 @@ export class RumahGadangScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(500);
+
+    this.tweens.add({
+      targets: star,
+      y: star.y - 2,
+      alpha: 0.72,
+      duration: 900,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    return star;
   }
 
   private refreshUnlockedBadges(): void {
@@ -418,14 +341,13 @@ export class RumahGadangScene extends Phaser.Scene {
     this.hotspots.forEach((h) => {
       if (!h.starBadge || !h.cultureId) return;
       const done = unlocked.has(h.cultureId);
-      h.starBadge.setText(done ? '★' : '!');
+      h.starBadge.setText(done ? '★' : '✦');
       h.starBadge.setColor(done ? '#81c784' : '#ffd84d');
     });
   }
 
   private buildPlayer(): void {
-    // Spawn slightly north of exit radius (20px) and south of Carano (34px) so entry is uncluttered
-    this.player = this.physics.add.sprite(ROOM_W / 2, 180, 'rizal', 0);
+    this.player = this.physics.add.sprite(ROOM_W / 2, ny(0.67), 'rizal', 0);
     this.player.setOrigin(0.5, 1);
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     body.setSize(14, 10);
@@ -480,6 +402,7 @@ export class RumahGadangScene extends Phaser.Scene {
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
+      audioEngine.setFootsteps(false);
       return;
     }
 
@@ -491,8 +414,12 @@ export class RumahGadangScene extends Phaser.Scene {
     if (this.cursors.down.isDown || this.keyS.isDown) vy += 1;
 
     const moving = vx !== 0 || vy !== 0;
+    if (moving) {
+      audioEngine.unlock();
+    }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -513,8 +440,14 @@ export class RumahGadangScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Step-out exit check at bottom stair rug
-    if (this.player.y > ROOM_H - 12 && Math.abs(this.player.x - ROOM_W / 2) < 24 && vy > 0) {
+    // Floating NPC name tags when nearby
+    for (const npc of this.npcs) {
+      const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
+      npc.label.setVisible(dist <= 58);
+    }
+
+    // Step-out exit check at bottom-center wooden door
+    if (this.player.y > ny(0.75) && Math.abs(this.player.x - ROOM_W / 2) < 20 && vy > 0) {
       this.exitToOutdoor();
       return;
     }
@@ -553,6 +486,18 @@ export class RumahGadangScene extends Phaser.Scene {
       const h = this.nearestHotspot;
       if (h.isExit) {
         this.exitToOutdoor();
+        return;
+      }
+      if (h.npcId && h.dialogueKey) {
+        audioEngine.sfxInteract();
+        const script = DIALOGUES[h.dialogueKey];
+        this.game.events.emit('ui:dialog', {
+          speaker: h.npcName ?? h.label,
+          npcId: h.npcId,
+          npcExpression: script?.lines.find((l) => l.speaker !== 'Rizal')?.expression ?? 'neutral',
+          text: script?.lines[0]?.text ?? 'Halo, Rizal!',
+          lines: script?.lines,
+        });
         return;
       }
       if (h.cultureId) {

@@ -6,8 +6,25 @@ export const BGM_TRACKS = {
   nagari: 'assets/audio/bgm/bansi.mp3',
   silek: 'assets/audio/bgm/soundSIlat.mp3',
   pacu: 'assets/audio/bgm/soundPacuJawi.mp3',
+  tari: 'assets/audio/bgm/tariGelombang.mp3',
+  angin: 'assets/audio/bgm/suaroAngin.mp3',
 } as const;
-const BGM_TRACK_VOLUME = 0.38;
+const BGM_TRACK_VOLUME: Record<keyof typeof BGM_TRACKS, number> = {
+  nagari: 0.38,
+  silek: 0.38,
+  pacu: 0.38,
+  tari: 0.5,
+  angin: 0.42,
+};
+// Only the looping ambient tracks loop; the rhythm-game track plays once
+// and is stopped when the chart ends.
+const BGM_TRACK_LOOP: Record<keyof typeof BGM_TRACKS, boolean> = {
+  nagari: true,
+  silek: true,
+  pacu: true,
+  tari: false,
+  angin: true,
+};
 
 // One-shot sound effects loaded from mp3 (pooled so rapid taps overlap cleanly)
 export const SFX_TRACKS = {
@@ -17,6 +34,11 @@ const SFX_TRACK_VOLUME: Record<keyof typeof SFX_TRACKS, number> = {
   whip: 0.5,
 };
 const SFX_POOL_MAX = 6;
+
+// Continuous footstep loop played while the player character walks (WASD / arrows)
+const FOOTSTEP_TRACK = 'assets/audio/bgm/suaraKaki.mp3';
+const FOOTSTEP_VOLUME = 0.26;
+const FOOTSTEP_SPRINT_RATE = 1.35;
 
 // Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
 const BGM_MELODY: Array<number | null> = [
@@ -40,8 +62,11 @@ export class AudioEngine {
   private bgmRunning = false;
   private bgmAudio: HTMLAudioElement | null = null;
   private bgmTrackUrl: string | null = null;
+  private bgmTrack: BgmTrack = 'nagari';
   private bgmWanted = false;
   private bgmAudioFailed = false;
+  private footstepAudio: HTMLAudioElement | null = null;
+  private footstepWanted = false;
   private sfxPools = new Map<keyof typeof SFX_TRACKS, HTMLAudioElement[]>();
 
   private ensureContext(): AudioContext | null {
@@ -80,6 +105,11 @@ export class AudioEngine {
     if (this.bgmWanted && this.bgmAudio && !this.bgmAudioFailed && this.bgmAudio.paused) {
       this.tryPlayTrack();
     }
+    if (this.footstepWanted && this.footstepAudio && this.footstepAudio.paused) {
+      void this.footstepAudio.play().catch(() => {
+        // Ignore; a later gesture retries.
+      });
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -92,7 +122,11 @@ export class AudioEngine {
       );
     }
     if (this.bgmAudio) {
-      this.bgmAudio.volume = muted ? 0 : BGM_TRACK_VOLUME;
+      const vol = BGM_TRACK_VOLUME[this.bgmTrack];
+      this.bgmAudio.volume = muted ? 0 : vol;
+    }
+    if (this.footstepAudio) {
+      this.footstepAudio.volume = muted ? 0 : FOOTSTEP_VOLUME;
     }
     if (muted) {
       for (const pool of this.sfxPools.values()) {
@@ -170,6 +204,7 @@ export class AudioEngine {
   startBgm(track: BgmTrack = 'nagari'): void {
     const url = BGM_TRACKS[track];
     this.bgmWanted = true;
+    this.bgmTrack = track;
     if (this.bgmAudio && this.bgmTrackUrl === url) {
       if (this.bgmAudio.paused) {
         this.tryPlayTrack();
@@ -185,14 +220,17 @@ export class AudioEngine {
     this.bgmTrackUrl = url;
     if (typeof window !== 'undefined' && typeof Audio !== 'undefined') {
       const audio = new Audio(url);
-      audio.loop = true;
+      audio.loop = BGM_TRACK_LOOP[track];
       audio.preload = 'auto';
-      audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME;
+      audio.volume = this.muted ? 0 : BGM_TRACK_VOLUME[track];
       audio.addEventListener('error', () => {
         this.bgmAudioFailed = true;
         this.bgmAudio = null;
         this.bgmTrackUrl = null;
-        if (this.bgmWanted) {
+        // Looping ambient tracks fall back to the procedural melody; the
+        // rhythm-game track is handled by the scene (it owns its own synth
+        // accompaniment timed to the beatmap).
+        if (this.bgmWanted && BGM_TRACK_LOOP[this.bgmTrack]) {
           this.startProceduralBgm();
         }
       });
@@ -201,6 +239,37 @@ export class AudioEngine {
       return;
     }
     this.startProceduralBgm();
+  }
+
+  /**
+   * Playback position of the currently loaded BGM track in milliseconds, or null
+   * when no real track is loaded (procedural fallback / asset missing).
+   * Rhythm mini-games use this to lock their note clock to the actual audio.
+   */
+  getBgmPlaybackMs(): number | null {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return null;
+    return audio.currentTime * 1000;
+  }
+
+  /** True while the loaded BGM element is actively playing (not paused/ended). */
+  isBgmPlaying(): boolean {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return false;
+    return !audio.paused && !audio.ended;
+  }
+
+  /**
+   * Adjust playback speed of the looping BGM (e.g. wind track rising during a
+   * gust). Values near 1 keep the pitch natural.
+   */
+  setBgmRate(rate: number): void {
+    const audio = this.bgmAudio;
+    if (!audio || this.bgmAudioFailed) return;
+    const clamped = Math.min(2, Math.max(0.5, rate));
+    if (audio.playbackRate !== clamped) {
+      audio.playbackRate = clamped;
+    }
   }
 
   private tryPlayTrack(): void {
@@ -215,7 +284,9 @@ export class AudioEngine {
         })
         .catch(() => {
           // Autoplay may be blocked before a gesture; procedural fallback keeps audio alive.
-          this.startProceduralBgm();
+          if (BGM_TRACK_LOOP[this.bgmTrack]) {
+            this.startProceduralBgm();
+          }
         });
     }
   }
@@ -261,6 +332,48 @@ export class AudioEngine {
       }
     }
     this.stopProceduralBgm();
+  }
+
+  /**
+   * Start / stop the looping footstep track (suaraKaki.mp3) while the player
+   * walks. Calling this every frame is cheap: it only touches the element when
+   * the desired state changes.
+   */
+  setFootsteps(active: boolean, sprinting = false): void {
+    if (active) {
+      if (!this.footstepAudio) {
+        if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+        const audio = new Audio(FOOTSTEP_TRACK);
+        audio.loop = true;
+        audio.preload = 'auto';
+        audio.volume = this.muted ? 0 : FOOTSTEP_VOLUME;
+        audio.addEventListener('error', () => {
+          this.footstepAudio = null;
+          this.footstepWanted = false;
+        });
+        this.footstepAudio = audio;
+      }
+      const rate = sprinting ? FOOTSTEP_SPRINT_RATE : 1;
+      if (this.footstepAudio.playbackRate !== rate) {
+        this.footstepAudio.playbackRate = rate;
+      }
+      this.footstepWanted = true;
+      if (this.footstepAudio.paused) {
+        void this.footstepAudio.play().catch(() => {
+          // Autoplay blocked until a gesture; unlock() retries.
+        });
+      }
+    } else {
+      this.footstepWanted = false;
+      if (this.footstepAudio && !this.footstepAudio.paused) {
+        this.footstepAudio.pause();
+        try {
+          this.footstepAudio.currentTime = 0;
+        } catch {
+          // Ignore reset errors before metadata is loaded.
+        }
+      }
+    }
   }
 
   playTalempongNote(

@@ -3,27 +3,45 @@ import { gameState } from '../state/GameState';
 import { LANDMARKS } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
 import { DIALOGUES } from '../data/dialogues';
+import type { CharacterId } from '../data/characters';
+import { canSleepAtSurau } from '../data/timeRules';
+import { getCaritoForDay } from '../data/caritoSubuh';
+import type { PaddyState } from '../state/GameState';
 
 interface SurauHotspot {
-  id: 'sleep' | 'kitab' | 'silek_info' | 'exit';
+  id: 'sleep' | 'kitab' | 'silek_info' | 'exit' | 'npc';
   label: string;
+  getLabel?: () => string;
   x: number;
   y: number;
   radius: number;
   promptY?: number;
+  npcId?: CharacterId;
+  npcName?: string;
+  dialogueKey?: string;
+}
+
+interface IndoorNpcVisual {
+  id: CharacterId;
+  sprite: Phaser.GameObjects.Sprite;
+  label: Phaser.GameObjects.Text;
+  x: number;
+  y: number;
 }
 
 interface SurauInitData {
   wakeReason?: 'midnight_passout';
 }
 
-// Fits 100% cleanly inside the HUD safe band (screenY 74..288, screenX 120..520)
-const ROOM_W = 400;
-const ROOM_H = 214;
-const CAM_OFFSET_X = 120;
-const CAM_OFFSET_Y = 74;
+// Proportional to cropped interior-surau.png (800x702, aspect 1.1396)
+// Fits cleanly inside the HUD safe band (screenY 48..308, screenX 172..468)
+const ROOM_W = 296;
+const ROOM_H = 260;
 const WALK_SPEED = 92;
 const SPRINT_SPEED = 136;
+
+const nx = (pct: number): number => Math.round(ROOM_W * pct);
+const ny = (pct: number): number => Math.round(ROOM_H * pct);
 
 export class SurauScene extends Phaser.Scene {
   private player!: Phaser.Physics.Arcade.Sprite;
@@ -41,12 +59,25 @@ export class SurauScene extends Phaser.Scene {
 
   private hotspots: SurauHotspot[] = [];
   private nearestHotspot: SurauHotspot | null = null;
+  private npcs: IndoorNpcVisual[] = [];
   private promptBox!: Phaser.GameObjects.Container;
   private promptBg!: Phaser.GameObjects.Rectangle;
   private promptText!: Phaser.GameObjects.Text;
-  private sleepBanner!: Phaser.GameObjects.Text;
 
   private busy = false;
+  private cutsceneActive = false;
+  private cutsceneFinishing = false;
+  private cutsceneFromPassout = false;
+  private cutscenePrevPaddy: PaddyState = 'IDLE';
+  private cutsceneActors: Phaser.GameObjects.GameObject[] = [];
+  private cutsceneUiObjects: Phaser.GameObjects.GameObject[] = [];
+  private cutsceneTimers: Phaser.Time.TimerEvent[] = [];
+  private cutsceneTweens: Phaser.Tweens.Tween[] = [];
+  private darkOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private atmosphereOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private topEyelid: Phaser.GameObjects.Container | null = null;
+  private bottomEyelid: Phaser.GameObjects.Container | null = null;
+  private cutsceneCaption: Phaser.GameObjects.Text | null = null;
   private wakeReason?: 'midnight_passout';
 
   constructor() {
@@ -59,8 +90,20 @@ export class SurauScene extends Phaser.Scene {
 
   create(): void {
     this.busy = false;
+    this.cutsceneActive = false;
+    this.cutsceneFinishing = false;
+    this.cutsceneActors = [];
+    this.cutsceneUiObjects = [];
+    this.cutsceneTimers = [];
+    this.cutsceneTweens = [];
+    this.darkOverlay = null;
+    this.atmosphereOverlay = null;
+    this.topEyelid = null;
+    this.bottomEyelid = null;
+    this.cutsceneCaption = null;
     this.hotspots = [];
     this.nearestHotspot = null;
+    this.npcs = [];
 
     gameState.setLocation('Surau');
     if (this.scene.isActive('UIScene')) {
@@ -68,42 +111,33 @@ export class SurauScene extends Phaser.Scene {
     }
 
     this.cameras.main.setBackgroundColor('#0f0b09');
-    this.cameras.main.setZoom(2).centerOn(320 - CAM_OFFSET_X, 180 - CAM_OFFSET_Y);
-    this.cameras.main.fadeIn(300, 12, 9, 8);
+    this.cameras.main.setZoom(2).centerOn(ROOM_W / 2, ROOM_H / 2 + 2);
+    if (this.wakeReason !== 'midnight_passout') {
+      this.cameras.main.fadeIn(300, 12, 9, 8);
+    }
 
-    this.physics.world.setBounds(16, 68, ROOM_W - 32, ROOM_H - 78);
+    this.physics.world.setBounds(nx(0.03), ny(0.31), nx(0.94), ny(0.49));
     this.walls = this.physics.add.staticGroup();
 
-    this.drawSurauInterior();
-    this.buildFurnitureAndHotspots();
+    this.buildInteriorMapAndColliders();
+    this.buildHotspots();
+    this.buildIndoorNpcs();
     this.buildPlayer();
     this.buildPrompt();
     this.setupInput();
 
     this.physics.add.collider(this.player, this.walls);
 
-    this.sleepBanner = this.add
-      .text(ROOM_W / 2, ROOM_H / 2, 'Zzz... Malam berlalu dengan tenang di Surau...', {
-        fontFamily: 'monospace',
-        fontSize: '10px',
-        color: '#ffe599',
-        backgroundColor: '#090b1ad0',
-        padding: { x: 10, y: 6 },
-      })
-      .setOrigin(0.5)
-      .setDepth(900)
-      .setVisible(false);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
+      this.cleanupCutsceneResources();
+      this.cutsceneActive = false;
+      this.cutsceneFinishing = false;
+    });
 
     if (this.wakeReason === 'midnight_passout') {
       this.wakeReason = undefined;
-      this.time.delayedCall(380, () => {
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Mak Sati',
-          npcId: 'mak_sati',
-          npcExpression: 'sigh',
-          text: `Semalam kau ketiduran di luar sampai pukul 24:00, Zal! Untung anak surau mengantarmu pulang. Hari ${gameState.day} PAGI (06:00) — stamina pulih 70%.`,
-        });
-      });
+      this.startSubuhCutscene({ fromPassout: true, prevPaddy: gameState.paddyState });
     }
   }
 
@@ -113,238 +147,207 @@ export class SurauScene extends Phaser.Scene {
     this.walls.add(rect);
   }
 
-  private drawSurauInterior(): void {
-    const g = this.add.graphics().setDepth(0);
+  private buildInteriorMapAndColliders(): void {
+    this.add
+      .image(0, 0, 'interior-surau')
+      .setOrigin(0, 0)
+      .setDisplaySize(ROOM_W, ROOM_H)
+      .setDepth(0);
 
-    // Outer frame with subtle gilded border
-    g.fillStyle(0x28180e);
-    g.fillRect(0, 0, ROOM_W, ROOM_H);
-    g.lineStyle(2, 0xc89a3e, 0.85);
-    g.strokeRect(1, 1, ROOM_W - 2, ROOM_H - 2);
-
-    // Timber floor
-    for (let y = 64; y < ROOM_H - 10; y += 12) {
-      g.fillStyle(((y / 12) | 0) % 2 === 0 ? 0x6f4a2d : 0x654328);
-      g.fillRect(14, y, ROOM_W - 28, 11);
-      g.fillStyle(0x4b301b);
-      g.fillRect(14, y + 11, ROOM_W - 28, 1);
-    }
-
-    // Back woven bamboo wall (Dinding Bilik)
-    g.fillStyle(0x7c5a37);
-    g.fillRect(14, 10, ROOM_W - 28, 54);
-    g.fillStyle(0x694a2c);
-    for (let x = 18; x < ROOM_W - 18; x += 12) {
-      g.fillRect(x, 10, 2, 54);
-    }
-    for (let y = 16; y < 64; y += 10) {
-      g.fillRect(14, y, ROOM_W - 28, 2);
-    }
-    // Wood trim
-    g.fillStyle(0x3a2011);
-    g.fillRect(14, 60, ROOM_W - 28, 5);
-    g.fillRect(14, 8, ROOM_W - 28, 5);
-
-    // Proper Pointed Arched Mihrab Niche on back-left
-    const mx = 58;
-    const mBaseY = 60;
-    // Outer wooden carved surround
-    g.fillStyle(0x3a1f10);
-    g.fillRect(mx - 24, 14, 48, 46);
-    // Pointed arch silhouette (emerald interior)
-    g.fillStyle(0x214431);
-    g.fillRect(mx - 18, 34, 36, 26);
-    g.fillCircle(mx, 34, 18);
-    g.fillTriangle(mx - 17, 29, mx, 15, mx + 17, 29);
-    // Inner darker prayer recess
-    g.fillStyle(0x163122);
-    g.fillRect(mx - 13, 36, 26, 24);
-    g.fillCircle(mx, 36, 13);
-    g.fillTriangle(mx - 12, 32, mx, 21, mx + 12, 32);
-    // Gilded arch outline & hanging brass lantern
-    g.lineStyle(1.5, 0xe0b443);
-    g.strokeRect(mx - 23, 15, 46, 45);
-    g.lineBetween(mx - 18, mBaseY, mx - 18, 32);
-    g.lineBetween(mx + 18, mBaseY, mx + 18, 32);
-    g.lineBetween(mx - 18, 32, mx, 16);
-    g.lineBetween(mx + 18, 32, mx, 16);
-    // Hanging lamp chain + lantern
-    g.fillStyle(0xd8a83c);
-    g.fillRect(mx - 1, 21, 2, 9);
-    g.fillStyle(0xffe082);
-    g.fillCircle(mx, 33, 3);
-
-    // Woven Pandan Prayer Mats (Tikar Pandan) on left/center floor
-    const drawPandanMat = (px: number, py: number, pw: number, ph: number) => {
-      g.fillStyle(0xb99d62);
-      g.fillRect(px, py, pw, ph);
-      g.lineStyle(1.5, 0x3b6e42);
-      g.strokeRect(px + 2, py + 2, pw - 4, ph - 4);
-      g.fillStyle(0x4a8251);
-      g.fillRect(px + 6, py + 5, pw - 12, 3);
-      g.fillRect(px + 6, py + ph - 8, pw - 12, 3);
-    };
-    drawPandanMat(34, 82, 134, 44);
-    drawPandanMat(34, 136, 134, 44);
-
-    // Soft smooth additive lantern glows (no hard-edged circle banding)
+    // Subtle warm lantern glows matching the two hanging lanterns on the real map
     if (this.textures.exists('fx-lantern-glow')) {
       this.add
-        .image(mx, 36, 'fx-lantern-glow')
+        .image(nx(0.28), ny(0.18), 'fx-lantern-glow')
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setScale(1.8)
-        .setAlpha(0.35)
+        .setScale(1.4)
+        .setAlpha(0.28)
         .setDepth(4);
       this.add
-        .image(316, 126, 'fx-lantern-glow')
+        .image(nx(0.72), ny(0.18), 'fx-lantern-glow')
         .setBlendMode(Phaser.BlendModes.ADD)
-        .setScale(2.1)
+        .setScale(1.4)
         .setAlpha(0.28)
         .setDepth(4);
     }
 
-    // Exit rug at bottom center
-    const cx = ROOM_W / 2;
-    g.fillStyle(0x422515);
-    g.fillRect(cx - 26, ROOM_H - 14, 52, 14);
-    g.fillStyle(0xc89a3e);
-    g.fillRect(cx - 24, ROOM_H - 12, 48, 2);
-    g.fillRect(cx - 24, ROOM_H - 7, 48, 2);
-    g.fillRect(cx - 24, ROOM_H - 3, 48, 1);
+    // Outer perimeter walls (bottom wall leaves doorway gap at x: 0.445..0.555)
+    this.addStaticCollider(0, 0, ROOM_W, ny(0.31));
+    this.addStaticCollider(0, 0, nx(0.03), ROOM_H);
+    this.addStaticCollider(nx(0.97), 0, nx(0.03), ROOM_H);
+    this.addStaticCollider(0, ny(0.725), nx(0.445), ny(0.275));
+    this.addStaticCollider(nx(0.555), ny(0.725), ROOM_W - nx(0.555), ny(0.275));
 
-    this.add
-      .text(cx, ROOM_H - 20, '▼ KELUAR', {
+    // Top-left & top-right bookshelves + rehal stands
+    this.addStaticCollider(nx(0.07), ny(0.28), nx(0.17), ny(0.105));
+    this.addStaticCollider(nx(0.76), ny(0.28), nx(0.17), ny(0.105));
+
+    // Center mimbar base
+    this.addStaticCollider(nx(0.46), ny(0.29), nx(0.08), ny(0.04));
+
+    // 4 interior wooden pillars (foot-only colliders)
+    this.addStaticCollider(nx(0.265), ny(0.375), nx(0.03), ny(0.04));
+    this.addStaticCollider(nx(0.705), ny(0.375), nx(0.03), ny(0.04));
+    this.addStaticCollider(nx(0.26), ny(0.675), nx(0.035), ny(0.04));
+    this.addStaticCollider(nx(0.705), ny(0.675), nx(0.035), ny(0.04));
+  }
+
+  private createSparkle(x: number, y: number): void {
+    const marker = this.add
+      .text(Math.round(x), Math.round(y), '✦', {
         fontFamily: 'monospace',
-        fontSize: '7px',
+        fontSize: '8.5px',
+        color: '#ffd84d',
+        stroke: '#1c0f08',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5)
+      .setDepth(500);
+
+    this.tweens.add({
+      targets: marker,
+      y: marker.y - 2,
+      alpha: 0.7,
+      duration: 950,
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+  }
+
+  private buildHotspots(): void {
+    // 1. Rak Kitab (top-left bookshelf)
+    this.createSparkle(nx(0.155), ny(0.145));
+    this.hotspots.push({
+      id: 'kitab',
+      label: 'Rak Kitab & Pepatah Adat',
+      x: nx(0.155),
+      y: ny(0.37),
+      radius: 30,
+      promptY: ny(0.12),
+    });
+
+    // 2. Papan / Info Latihan Silek (top-right wall area)
+    this.createSparkle(nx(0.65), ny(0.14));
+    this.hotspots.push({
+      id: 'silek_info',
+      label: 'Info Latihan Silek Surau',
+      x: nx(0.65),
+      y: ny(0.33),
+      radius: 28,
+      promptY: ny(0.12),
+    });
+
+    // 3. Tikar Tidur (bottom-left & bottom-right rolled mats)
+    this.createSparkle(nx(0.12), ny(0.76));
+    this.createSparkle(nx(0.88), ny(0.76));
+    const getSleepLabel = (): string =>
+      canSleepAtSurau(gameState).allowed
+        ? 'Tidur di Surau (Ganti Hari & Simpan)'
+        : 'Tikar Tidur (Buka 18:30)';
+
+    this.hotspots.push({
+      id: 'sleep',
+      label: 'Tidur di Surau (Ganti Hari & Simpan)',
+      getLabel: getSleepLabel,
+      x: nx(0.14),
+      y: ny(0.705),
+      radius: 32,
+      promptY: ny(0.58),
+    });
+    this.hotspots.push({
+      id: 'sleep',
+      label: 'Tidur di Surau (Ganti Hari & Simpan)',
+      getLabel: getSleepLabel,
+      x: nx(0.86),
+      y: ny(0.705),
+      radius: 32,
+      promptY: ny(0.58),
+    });
+
+    // 4. Exit door (bottom-center wooden door)
+    const cx = ROOM_W / 2;
+    this.add
+      .text(cx, ny(0.72), '▼ KELUAR', {
+        fontFamily: 'monospace',
+        fontSize: '6.5px',
         color: '#ffe082',
         stroke: '#1a0e08',
         strokeThickness: 2,
       })
       .setOrigin(0.5)
-      .setDepth(3);
+      .setDepth(10);
 
-    // Room wall colliders
-    this.addStaticCollider(0, 0, ROOM_W, 66);
-    this.addStaticCollider(0, 0, 16, ROOM_H);
-    this.addStaticCollider(ROOM_W - 16, 0, 16, ROOM_H);
-    this.addStaticCollider(0, ROOM_H - 10, cx - 28, 10);
-    this.addStaticCollider(cx + 28, ROOM_H - 10, ROOM_W - (cx + 28), 10);
-  }
-
-  private buildFurnitureAndHotspots(): void {
-    // 1. Rak Kitab (Back-center-left)
-    const kitabX = 138;
-    const kitabY = 66;
-    const kitab = this.add.container(kitabX, kitabY).setDepth(kitabY);
-    const kg = this.add.graphics();
-    kg.fillStyle(0x4b2814);
-    kg.fillRect(-24, -34, 48, 36);
-    kg.lineStyle(1, 0xc99838);
-    kg.strokeRect(-24, -34, 48, 36);
-    const colors = [0x2f7d4b, 0x8f2424, 0xd8a83c, 0x2b5f8f, 0x2f7d4b, 0xa83a24];
-    colors.forEach((col, i) => {
-      kg.fillStyle(col);
-      kg.fillRect(-19 + i * 6, -29, 5, 10);
-      kg.fillRect(-19 + i * 6, -15, 5, 10);
-    });
-    kitab.add(kg);
-    this.addStaticCollider(kitabX - 24, kitabY - 10, 48, 12);
-    this.hotspots.push({
-      id: 'kitab',
-      label: 'Rak Kitab & Pepatah Adat',
-      x: kitabX,
-      y: kitabY + 8,
-      radius: 34,
-      promptY: 16,
-    });
-
-    // 2. Papan Jadwal Silek (Back-center-right wall)
-    const silekX = 232;
-    const silekY = 38;
-    const sg = this.add.graphics().setDepth(5);
-    sg.fillStyle(0x3a1e10);
-    sg.fillRect(silekX - 28, silekY - 14, 56, 28);
-    sg.lineStyle(1, 0xd8a83c);
-    sg.strokeRect(silekX - 27, silekY - 13, 54, 26);
-    this.add
-      .text(silekX, silekY, 'SILEK\nSURAU', {
-        fontFamily: 'monospace',
-        fontSize: '7px',
-        color: '#ffe599',
-        align: 'center',
-        fontStyle: 'bold',
-      })
-      .setOrigin(0.5)
-      .setDepth(6);
-    this.hotspots.push({
-      id: 'silek_info',
-      label: 'Papan Latihan Silek',
-      x: silekX,
-      y: 74,
-      radius: 32,
-      promptY: 14,
-    });
-
-    // 3. Tikar Tidur + Bantal + Sarung (Right side — Sleep & Save!)
-    const bedX = 324;
-    const bedY = 132;
-    const bed = this.add.container(bedX, bedY).setDepth(10);
-    const bg = this.add.graphics();
-    bg.fillStyle(0xc5a86b);
-    bg.fillRect(-32, -38, 64, 76);
-    bg.lineStyle(2, 0x5c3c22);
-    bg.strokeRect(-32, -38, 64, 76);
-    // Bolster & pillow
-    bg.fillStyle(0xf5efe0);
-    bg.fillRoundedRect(-20, -32, 40, 14, 4);
-    bg.lineStyle(1, 0xb8a890);
-    bg.strokeRoundedRect(-20, -32, 40, 14, 4);
-    // Plaid Minang sarung blanket
-    bg.fillStyle(0x285443);
-    bg.fillRect(-24, -10, 48, 42);
-    bg.fillStyle(0x8f2222);
-    bg.fillRect(-24, 2, 48, 5);
-    bg.fillRect(-24, 18, 48, 5);
-    bg.fillStyle(0xe0b443);
-    bg.fillRect(-9, -10, 4, 42);
-    bg.fillRect(9, -10, 4, 42);
-    bed.add(bg);
-
-    this.add
-      .text(bedX, bedY - 46, 'TIKAR TIDUR', {
-        fontFamily: 'monospace',
-        fontSize: '7px',
-        color: '#ffe599',
-        stroke: '#1d100a',
-        strokeThickness: 2,
-        fontStyle: 'bold',
-      })
-      .setOrigin(0.5)
-      .setDepth(20);
-
-    this.hotspots.push({
-      id: 'sleep',
-      label: 'Tidur di Surau (Ganti Hari & Simpan)',
-      x: bedX,
-      y: bedY,
-      radius: 46,
-      promptY: 74,
-    });
-
-    // 4. Exit door hotspot
     this.hotspots.push({
       id: 'exit',
       label: 'Keluar ke Halaman Surau',
-      x: ROOM_W / 2,
-      y: ROOM_H - 10,
-      radius: 20,
-      promptY: ROOM_H - 58,
+      x: cx,
+      y: ny(0.755),
+      radius: 22,
+      promptY: ny(0.64),
     });
   }
 
+  private buildIndoorNpcs(): void {
+    const specs: Array<{
+      id: CharacterId;
+      name: string;
+      dialogueKey: string;
+      x: number;
+      y: number;
+    }> = [
+      {
+        id: 'farel',
+        name: 'Farel',
+        dialogueKey: 'npc_farel',
+        x: nx(0.36),
+        y: ny(0.56),
+      },
+      {
+        id: 'bagas',
+        name: 'Bagas',
+        dialogueKey: 'npc_bagas',
+        x: nx(0.78),
+        y: ny(0.46),
+      },
+    ];
+
+    for (const spec of specs) {
+      const sprite = this.add.sprite(spec.x, spec.y, spec.id, 24).setOrigin(0.5, 1).setDepth(spec.y);
+      if (this.anims.exists(`${spec.id}-idle`)) {
+        sprite.anims.play(`${spec.id}-idle`, true);
+      }
+
+      const label = this.add
+        .text(Math.round(spec.x), Math.round(spec.y - 44), spec.name, {
+          fontFamily: 'monospace',
+          fontSize: '7px',
+          color: '#fff6da',
+          stroke: '#1e110a',
+          strokeThickness: 3,
+          fontStyle: 'bold',
+        })
+        .setOrigin(0.5, 1)
+        .setDepth(550)
+        .setVisible(false);
+
+      this.npcs.push({ id: spec.id, sprite, label, x: spec.x, y: spec.y });
+
+      this.hotspots.push({
+        id: 'npc',
+        label: `Bicara dengan ${spec.name}`,
+        x: spec.x,
+        y: spec.y,
+        radius: 28,
+        npcId: spec.id,
+        npcName: spec.name,
+        dialogueKey: spec.dialogueKey,
+        promptY: Math.max(14, spec.y - 54),
+      });
+    }
+  }
+
   private buildPlayer(): void {
-    // Spawn north of exit radius (20px) so [E] Keluar does not pop up over Rizal on entry
-    this.player = this.physics.add.sprite(ROOM_W / 2, 174, 'rizal', 0);
+    this.player = this.physics.add.sprite(ROOM_W / 2, ny(0.67), 'rizal', 0);
     this.player.setOrigin(0.5, 1);
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     body.setSize(14, 10);
@@ -390,7 +393,7 @@ export class SurauScene extends Phaser.Scene {
   }
 
   private isInputBlocked(): boolean {
-    return this.busy || Boolean(this.registry.get('uiModalOpen'));
+    return this.busy || this.cutsceneActive || Boolean(this.registry.get('uiModalOpen'));
   }
 
   update(_time: number, delta: number): void {
@@ -399,6 +402,7 @@ export class SurauScene extends Phaser.Scene {
       body.setVelocity(0, 0);
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
+      audioEngine.setFootsteps(false);
       return;
     }
 
@@ -410,8 +414,12 @@ export class SurauScene extends Phaser.Scene {
     if (this.cursors.down.isDown || this.keyS.isDown) vy += 1;
 
     const moving = vx !== 0 || vy !== 0;
+    if (moving) {
+      audioEngine.unlock();
+    }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -432,8 +440,14 @@ export class SurauScene extends Phaser.Scene {
 
     this.player.setDepth(this.player.y);
 
-    // Step-out exit check
-    if (this.player.y > ROOM_H - 12 && Math.abs(this.player.x - ROOM_W / 2) < 24 && vy > 0) {
+    // Floating NPC name tags when nearby
+    for (const npc of this.npcs) {
+      const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
+      npc.label.setVisible(dist <= 56);
+    }
+
+    // Step-out exit check at bottom-center wooden door
+    if (this.player.y > ny(0.75) && Math.abs(this.player.x - ROOM_W / 2) < 18 && vy > 0) {
       this.exitToOutdoor();
       return;
     }
@@ -451,9 +465,10 @@ export class SurauScene extends Phaser.Scene {
     this.nearestHotspot = best;
 
     if (best) {
-      this.promptText.setText(`[E] ${best.label}`);
+      const label = best.getLabel ? best.getLabel() : best.label;
+      this.promptText.setText(`[E] ${label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
-      const px = Math.round(Phaser.Math.Clamp(best.x, 86, ROOM_W - 86));
+      const px = Math.round(Phaser.Math.Clamp(best.x, 74, ROOM_W - 74));
       const py = Math.round(best.promptY ?? Math.max(14, best.y - 46));
       this.promptBox.setPosition(px, py);
       this.promptBox.setVisible(true);
@@ -486,7 +501,28 @@ export class SurauScene extends Phaser.Scene {
 
     if (h.id === 'exit') {
       this.exitToOutdoor();
+    } else if (h.id === 'npc' && h.npcId && h.dialogueKey) {
+      const script = DIALOGUES[h.dialogueKey];
+      this.game.events.emit('ui:dialog', {
+        speaker: h.npcName ?? h.label,
+        npcId: h.npcId,
+        npcExpression: script?.lines.find((l) => l.speaker !== 'Rizal')?.expression ?? 'neutral',
+        text: script?.lines[0]?.text ?? 'Halo, Rizal!',
+        lines: script?.lines,
+      });
     } else if (h.id === 'sleep') {
+      const sleepCheck = canSleepAtSurau(gameState);
+      if (!sleepCheck.allowed) {
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Mak Sati',
+          npcId: 'mak_sati',
+          npcExpression: 'neutral',
+          text:
+            sleepCheck.reason ??
+            'Belum waktunya tidur malam! Tidur di Surau baru bisa dilakukan mulai pukul 18:30.',
+        });
+        return;
+      }
       this.game.events.emit('ui:dialog', {
         speaker: 'Tikar Tidur Surau',
         text: 'Tidur hingga besok pagi? Stamina kembali 100%, padi di sawah bertumbuh, dan progres otomatis tersimpan.',
@@ -512,37 +548,444 @@ export class SurauScene extends Phaser.Scene {
   }
 
   private performSleepCycle(): void {
-    if (this.busy) return;
-    this.busy = true;
+    if (this.busy || this.cutsceneActive || !canSleepAtSurau(gameState).allowed) return;
     audioEngine.sfxSleep();
+    this.startSubuhCutscene({
+      fromPassout: false,
+      prevPaddy: gameState.paddyState,
+    });
+  }
 
-    const prevPaddy = gameState.paddyState;
-    this.cameras.main.fadeOut(450, 8, 10, 26);
+  private scheduleCutscene(delayMs: number, fn: () => void): void {
+    const timer = this.time.delayedCall(delayMs, () => {
+      if (!this.cutsceneActive || !this.scene.isActive()) return;
+      fn();
+    });
+    this.cutsceneTimers.push(timer);
+  }
 
-    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      this.sleepBanner.setVisible(true);
-      gameState.sleepAtSurau();
+  private createCutsceneOverlayElements(startClosed: boolean): void {
+    const cx = ROOM_W / 2;
+    const cy = ROOM_H / 2 + 2;
+    const coverW = 700;
+    const coverH = 420;
+    const lidH = 220;
 
-      this.time.delayedCall(650, () => {
-        this.sleepBanner.setVisible(false);
-        this.cameras.main.fadeIn(450, 255, 236, 195);
-        this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () => {
-          this.busy = false;
-          const nextPaddy = gameState.paddyState;
-          const paddyMsg =
-            nextPaddy === 'READY_TO_HARVEST'
-              ? ' Padi di sawah siap panen!'
-              : prevPaddy !== nextPaddy || nextPaddy === 'GROWING'
-                ? ' Padi di sawah bertumbuh!'
-                : '';
-          this.game.events.emit(
-            'ui:toast',
-            `Hari ${gameState.day} - PAGI! Stamina 100% & tersimpan.${paddyMsg}`,
-            '#ffe082'
-          );
+    this.atmosphereOverlay = this.add
+      .rectangle(cx, cy, coverW, coverH, 0x10183c, 0)
+      .setDepth(820);
+
+    this.darkOverlay = this.add
+      .rectangle(cx, cy, coverW, coverH, 0x05060c, startClosed ? 1 : 0)
+      .setDepth(840);
+
+    // Top eyelid shutter (closes down to cy, opens upward)
+    const topStartY = startClosed ? cy : -44;
+    const topSolid = this.add.rectangle(0, 0, coverW, lidH, 0x05060c, 1).setOrigin(0.5, 1);
+    const topSoft = this.add.rectangle(0, 0, coverW, 14, 0x05060c, 0.45).setOrigin(0.5, 0);
+    this.topEyelid = this.add.container(cx, topStartY, [topSolid, topSoft]).setDepth(860);
+
+    // Bottom eyelid shutter (closes up to cy, opens downward)
+    const botStartY = startClosed ? cy : ROOM_H + 44;
+    const botSolid = this.add.rectangle(0, 0, coverW, lidH, 0x05060c, 1).setOrigin(0.5, 0);
+    const botSoft = this.add.rectangle(0, 0, coverW, 14, 0x05060c, 0.45).setOrigin(0.5, 1);
+    this.bottomEyelid = this.add.container(cx, botStartY, [botSolid, botSoft]).setDepth(860);
+
+    this.cutsceneCaption = this.add
+      .text(cx, cy, '', {
+        fontFamily: 'monospace',
+        fontSize: '7.5px',
+        color: '#ffe599',
+        backgroundColor: '#090b1ad8',
+        align: 'center',
+        padding: { x: 8, y: 4 },
+        wordWrap: { width: ROOM_W - 20 },
+      })
+      .setOrigin(0.5)
+      .setDepth(920)
+      .setVisible(false);
+
+    this.cutsceneUiObjects.push(
+      this.atmosphereOverlay,
+      this.darkOverlay,
+      this.topEyelid,
+      this.bottomEyelid,
+      this.cutsceneCaption
+    );
+  }
+
+  private animateEyelids(
+    topY: number,
+    botY: number,
+    duration: number,
+    ease: string,
+    onComplete?: () => void
+  ): void {
+    if (!this.topEyelid || !this.bottomEyelid) {
+      onComplete?.();
+      return;
+    }
+    let finished = 0;
+    const handleDone = (): void => {
+      finished += 1;
+      if (finished >= 2 && this.cutsceneActive && this.scene.isActive()) {
+        onComplete?.();
+      }
+    };
+    const t1 = this.tweens.add({
+      targets: this.topEyelid,
+      y: topY,
+      duration,
+      ease,
+      onComplete: handleDone,
+    });
+    const t2 = this.tweens.add({
+      targets: this.bottomEyelid,
+      y: botY,
+      duration,
+      ease,
+      onComplete: handleDone,
+    });
+    this.cutsceneTweens.push(t1, t2);
+  }
+
+  private setCutsceneCaption(text: string | null, yPos = ROOM_H / 2 + 2): void {
+    if (!this.cutsceneCaption) return;
+    if (!text) {
+      this.cutsceneCaption.setVisible(false);
+      return;
+    }
+    this.cutsceneCaption.setPosition(ROOM_W / 2, yPos);
+    this.cutsceneCaption.setText(text);
+    this.cutsceneCaption.setVisible(true);
+  }
+
+  private clearCutsceneActors(): void {
+    for (const obj of this.cutsceneActors) {
+      if (obj && obj.scene) {
+        obj.destroy();
+      }
+    }
+    this.cutsceneActors = [];
+  }
+
+  private spawnCutsceneActor(
+    id: CharacterId,
+    x: number,
+    y: number,
+    facing: 'down' | 'up' | 'left' | 'right',
+    seated = false
+  ): void {
+    if (seated) {
+      // Subtle woven sitting mat/cushion beneath seated youth
+      const mat = this.add
+        .ellipse(x, y - 1, 20, 7, 0x7c4f28, 0.78)
+        .setStrokeStyle(0.75, 0xd8aa6e, 0.85)
+        .setDepth(y - 1);
+      this.cutsceneActors.push(mat);
+    }
+
+    const frameMap: Record<'down' | 'up' | 'left' | 'right', number> = {
+      down: 24,
+      up: 6,
+      left: 12,
+      right: 18,
+    };
+
+    const sprite = this.add
+      .sprite(x, y, id, frameMap[facing])
+      .setOrigin(0.5, 1)
+      .setDepth(y);
+
+    if (seated) {
+      sprite.setScale(1, 0.92);
+    }
+
+    const animKey = `${id}-idle-${facing}`;
+    if (this.anims.exists(animKey)) {
+      sprite.anims.play(animKey, true);
+    } else if (facing === 'down' && this.anims.exists(`${id}-idle`)) {
+      sprite.anims.play(`${id}-idle`, true);
+    } else {
+      sprite.setFrame(frameMap[facing]);
+    }
+
+    this.cutsceneActors.push(sprite);
+  }
+
+  private populateBlink1Wakeup(): void {
+    this.clearCutsceneActors();
+    // Rizal + anak-anak surau (Farel, Bagas, Rehan, Diki) + Mak Sati standing in dim Subuh Surau
+    const standings: Array<{
+      id: CharacterId;
+      x: number;
+      y: number;
+      facing: 'down' | 'up' | 'left' | 'right';
+    }> = [
+      { id: 'mak_sati', x: nx(0.50), y: ny(0.42), facing: 'down' },
+      { id: 'rizal', x: nx(0.36), y: ny(0.56), facing: 'right' },
+      { id: 'farel', x: nx(0.24), y: ny(0.59), facing: 'right' },
+      { id: 'bagas', x: nx(0.64), y: ny(0.55), facing: 'left' },
+      { id: 'rehan', x: nx(0.76), y: ny(0.59), facing: 'left' },
+      { id: 'diki', x: nx(0.50), y: ny(0.64), facing: 'up' },
+    ];
+    for (const actor of standings) {
+      this.spawnCutsceneActor(actor.id, actor.x, actor.y, actor.facing, false);
+    }
+  }
+
+  private populateBlink2Prayer(): void {
+    this.clearCutsceneActors();
+    // Imam: Datuak Rajo Mudo facing Qibla (up) near mihrab
+    this.spawnCutsceneActor('datuak_rajo_mudo', nx(0.50), ny(0.32), 'up', false);
+
+    // 4-column neat saf spacing between the interior wooden pillars
+    const cols = [nx(0.32), nx(0.44), nx(0.56), nx(0.68)];
+
+    // Saf Cowo 1 (men front row)
+    const menRow1: CharacterId[] = ['mak_sati', 'mak_darman', 'uda_hendra', 'rizal'];
+    menRow1.forEach((id, i) => {
+      this.spawnCutsceneActor(id, cols[i], ny(0.41), 'up', false);
+    });
+
+    // Saf Cowo 2 (youth boys row)
+    const menRow2: CharacterId[] = ['farel', 'rehan', 'bagas', 'diki'];
+    menRow2.forEach((id, i) => {
+      this.spawnCutsceneActor(id, cols[i], ny(0.49), 'up', false);
+    });
+
+    // Saf Cewe 1 (women row 1, separated neatly behind men's saf)
+    const womenRow1: CharacterId[] = ['anduang_ros', 'niniak_nur', 'tek_yanti', 'uni_fitri'];
+    womenRow1.forEach((id, i) => {
+      this.spawnCutsceneActor(id, cols[i], ny(0.59), 'up', false);
+    });
+
+    // Saf Cewe 2 (women row 2)
+    const womenRow2: CharacterId[] = ['uni_rahmi', 'aulia', 'nisa', 'intan'];
+    womenRow2.forEach((id, i) => {
+      this.spawnCutsceneActor(id, cols[i], ny(0.68), 'up', false);
+    });
+  }
+
+  private populateBlink3CaritoGathering(): void {
+    this.clearCutsceneActors();
+
+    // Datuak Rajo Mudo in front center facing jamaah, accompanied by Mak Sati
+    this.spawnCutsceneActor('datuak_rajo_mudo', nx(0.50), ny(0.35), 'down', false);
+    this.spawnCutsceneActor('mak_sati', nx(0.38), ny(0.36), 'down', false);
+
+    // All pemuda & pemudi seated in a neat semicircle facing Datuak
+    const seatedYouth: Array<{
+      id: CharacterId;
+      x: number;
+      y: number;
+      facing: 'down' | 'up' | 'left' | 'right';
+    }> = [
+      // Pemuda (front arc + left flank)
+      { id: 'uda_hendra', x: nx(0.22), y: ny(0.48), facing: 'right' },
+      { id: 'farel', x: nx(0.31), y: ny(0.51), facing: 'up' },
+      { id: 'bagas', x: nx(0.405), y: ny(0.54), facing: 'up' },
+      { id: 'rizal', x: nx(0.50), y: ny(0.55), facing: 'up' },
+      { id: 'rehan', x: nx(0.595), y: ny(0.54), facing: 'up' },
+      { id: 'diki', x: nx(0.69), y: ny(0.51), facing: 'up' },
+      // Pemudi (second semicircle arc + right flank)
+      { id: 'intan', x: nx(0.34), y: ny(0.64), facing: 'up' },
+      { id: 'nisa', x: nx(0.445), y: ny(0.66), facing: 'up' },
+      { id: 'aulia', x: nx(0.555), y: ny(0.66), facing: 'up' },
+      { id: 'uni_rahmi', x: nx(0.66), y: ny(0.64), facing: 'up' },
+      { id: 'uni_fitri', x: nx(0.78), y: ny(0.55), facing: 'left' },
+    ];
+
+    for (const youth of seatedYouth) {
+      this.spawnCutsceneActor(youth.id, youth.x, youth.y, youth.facing, true);
+    }
+  }
+
+  private setNormalActorsVisible(visible: boolean): void {
+    this.player.setVisible(visible);
+    for (const npc of this.npcs) {
+      npc.sprite.setVisible(visible);
+      if (!visible) {
+        npc.label.setVisible(false);
+      }
+    }
+    if (!visible) {
+      this.promptBox.setVisible(false);
+    }
+  }
+
+  private startSubuhCutscene(options: { fromPassout: boolean; prevPaddy: PaddyState }): void {
+    this.cutsceneActive = true;
+    this.cutsceneFinishing = false;
+    this.busy = true;
+    this.cutsceneFromPassout = options.fromPassout;
+    this.cutscenePrevPaddy = options.prevPaddy;
+    audioEngine.setFootsteps(false);
+
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setVelocity(0, 0);
+    this.promptBox.setVisible(false);
+
+    const cy = ROOM_H / 2 + 2;
+    this.createCutsceneOverlayElements(options.fromPassout);
+
+    const beginStage1BlackScreen = (): void => {
+      if (!this.cutsceneActive) return;
+      this.setNormalActorsVisible(false);
+      this.darkOverlay?.setAlpha(1);
+
+      if (!options.fromPassout) {
+        gameState.sleepAtSurau();
+      }
+
+      const stage1Text = options.fromPassout
+        ? 'Ketiduran di luar... Anak surau mengantarmu pulang.\nAzan Subuh berkumandang di Nagari...'
+        : 'Malam berlalu... Azan Subuh berkumandang di Nagari...';
+      this.setCutsceneCaption(stage1Text, cy);
+
+      // Hold black screen briefly before Kedipan 1
+      this.scheduleCutscene(1400, () => this.runBlink1Stage());
+    };
+
+    if (options.fromPassout) {
+      beginStage1BlackScreen();
+    } else {
+      // Close eyelids smoothly into black screen
+      this.animateEyelids(cy, cy, 450, 'Sine.easeIn', () => {
+        beginStage1BlackScreen();
+      });
+    }
+  }
+
+  private runBlink1Stage(): void {
+    const cy = ROOM_H / 2 + 2;
+    this.populateBlink1Wakeup();
+    this.darkOverlay?.setAlpha(0);
+    this.atmosphereOverlay?.setFillStyle(0x131d47, 0.42);
+    this.setCutsceneCaption('Subuh di Surau — Bangun bersama anak-anak surau...', ny(0.88));
+
+    // Eyelids open partially (groggy Subuh waking)
+    this.animateEyelids(ny(0.18), ny(0.84), 560, 'Sine.easeOut', () => {
+      this.scheduleCutscene(2200, () => {
+        this.animateEyelids(cy, cy, 420, 'Sine.easeIn', () => {
+          this.scheduleCutscene(200, () => this.runBlink2Stage());
         });
       });
     });
+  }
+
+  private runBlink2Stage(): void {
+    const cy = ROOM_H / 2 + 2;
+    this.populateBlink2Prayer();
+    this.atmosphereOverlay?.setFillStyle(0x1b2859, 0.30);
+    this.setCutsceneCaption(
+      'Shalat Subuh Berjamaah — Datuak Rajo Mudo menjadi Imam...',
+      ny(0.88)
+    );
+
+    // Eyelids open wide for serene Subuh congregation
+    this.animateEyelids(-44, ROOM_H + 44, 560, 'Sine.easeOut', () => {
+      this.scheduleCutscene(2800, () => {
+        this.animateEyelids(cy, cy, 420, 'Sine.easeIn', () => {
+          this.scheduleCutscene(220, () => this.runBlink3CaritoStage());
+        });
+      });
+    });
+  }
+
+  private runBlink3CaritoStage(): void {
+    this.populateBlink3CaritoGathering();
+    // Warm golden-peach dawn (fajar) glow
+    this.atmosphereOverlay?.setFillStyle(0xffb566, 0.16);
+    this.setCutsceneCaption(
+      'Carito Subuh — Pemuda-pemudi Nagari berkumpul menyimak Datuak...',
+      ny(0.88)
+    );
+
+    // Eyelids open fully to warm dawn light
+    this.animateEyelids(-44, ROOM_H + 44, 620, 'Sine.easeOut', () => {
+      this.scheduleCutscene(850, () => {
+        this.setCutsceneCaption(null);
+        const entry = getCaritoForDay(gameState.day);
+        this.game.events.emit('ui:carito-subuh', {
+          entry,
+          day: gameState.day,
+          onComplete: () => this.finishSubuhCutscene(),
+        });
+      });
+    });
+  }
+
+  private finishSubuhCutscene(): void {
+    if (!this.cutsceneActive || this.cutsceneFinishing || !this.scene.isActive()) return;
+    this.cutsceneFinishing = true;
+
+    this.cameras.main.fadeOut(280, 255, 240, 205);
+    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      if (!this.scene.isActive()) return;
+
+      this.cleanupCutsceneResources();
+
+      // Restore Rizal at normal wake position and regular Surau NPCs (Farel & Bagas)
+      this.player.setPosition(ROOM_W / 2, ny(0.67));
+      const body = this.player.body as Phaser.Physics.Arcade.Body;
+      body.setVelocity(0, 0);
+      this.facing = 'up';
+      this.player.setDepth(this.player.y);
+      this.player.anims.play('rizal-idle-up', true);
+      this.setNormalActorsVisible(true);
+
+      this.cameras.main.fadeIn(340, 255, 242, 212);
+      this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_IN_COMPLETE, () => {
+        if (!this.scene.isActive()) return;
+        this.cutsceneActive = false;
+        this.cutsceneFinishing = false;
+        this.busy = false;
+
+        const nextPaddy = gameState.paddyState;
+        const paddyMsg =
+          nextPaddy === 'READY_TO_HARVEST'
+            ? ' Padi di sawah siap panen!'
+            : !this.cutsceneFromPassout &&
+                (this.cutscenePrevPaddy !== nextPaddy || nextPaddy === 'GROWING')
+              ? ' Padi di sawah bertumbuh!'
+              : '';
+        const passoutMsg = this.cutsceneFromPassout ? ' (Ketiduran semalam: stamina 70%)' : '';
+
+        this.game.events.emit(
+          'ui:toast',
+          `Pagi Hari ke-${gameState.day} (06:00) — Carito Subuh selesai!${passoutMsg}${paddyMsg}`,
+          '#ffe082'
+        );
+      });
+    });
+  }
+
+  private cleanupCutsceneResources(): void {
+    for (const timer of this.cutsceneTimers) {
+      timer.remove(false);
+    }
+    this.cutsceneTimers = [];
+
+    for (const tween of this.cutsceneTweens) {
+      tween.stop();
+      tween.remove();
+    }
+    this.cutsceneTweens = [];
+
+    this.clearCutsceneActors();
+
+    for (const obj of this.cutsceneUiObjects) {
+      if (obj && obj.scene) {
+        obj.destroy();
+      }
+    }
+    this.cutsceneUiObjects = [];
+    this.darkOverlay = null;
+    this.atmosphereOverlay = null;
+    this.topEyelid = null;
+    this.bottomEyelid = null;
+    this.cutsceneCaption = null;
   }
 
   private exitToOutdoor(): void {

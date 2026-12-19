@@ -41,6 +41,25 @@ Satu hari permainan dibagi menjadi **4 fase waktu** yang memengaruhi pencahayaan
 4. Menyebarkan gosip dari `witnessed_events` ke jaringan Lapau (Uni Fitri) untuk hari berikutnya.
 5. Menjalankan **Auto-Save Checkpoint** ke backend (`POST /api/checkpoint/save`).
 
+### Carito Subuh (Sekuens 3-Kedipan Subuh, Cerita Adat & Evaluasi Pemahaman)
+Saat Rizal memilih tidur di Surau pada malam hari, transisi menuju hari baru (`Hari + 1`) dijalankan melalui **sekuens sinematik 3 kedipan mata Subuh** di dalam `SurauScene`:
+
+1. **Layar Hitam (Tidur Malam → Subuh, `Hari + 1`):** Stamina pulih ke 100%, rutinitas ganti hari & *auto-save* dieksekusi, lalu muncul narasi transisi Subuh menjelang fajar.
+2. **Kedipan 1 — Baru Bangun:** Mata terbuka perlahan dalam cahaya remang Subuh di dalam Surau. **Rizal** dan anak-anak surau (**Farel, Bagas, Rehan, Diki**) sudah terbangun dan berdiri bersiap di area tikar Surau.
+3. **Kedipan 2 — Shalat Subuh Berjamaah:** Surau ramai dipadati hampir seluruh warga nagari yang berdiri rapi bersaf menghadap kiblat:
+   * **Imam (paling depan):** **Datuak Rajo Mudo**.
+   * **Saf Depan (khusus laki-laki):** **Mak Sati, Mak Darman, Uda Hendra, Rizal, Farel, Rehan, Bagas, Diki**.
+   * **Saf Belakang (khusus perempuan):** **Anduang Ros, Niniak Nur, Tek Yanti, Uni Fitri, Uni Rahmi, Aulia, Nisa, Intan**.
+4. **Kedipan 3 — Berkumpul di Mushala → Mulai *Carito Subuh*:** Cahaya fajar hangat menyinari Surau; jamaah sepuh berangsur pulang sementara **semua pemuda-pemudi** tetap duduk melingkar menghadap **Datuak Rajo Mudo** (**Rizal, Farel, Rehan, Bagas, Diki, Intan, Nisa, Aulia, Uni Rahmi, Uda Hendra**, plus Uni Fitri di sisi samping).
+   * **Alur Cerita Deterministik:** **Datuak Rajo Mudo** menyampaikan *carito* (cerita/petuah adat Minangkabau Hari ke-N dari naskah lokal `src/data/caritoSubuh.ts`) secara **statis deterministik** agar substansi budaya tetap akurat dan bebas halusinasi.
+   * **Pertanyaan Reflektif Ketik Bebas:** Di akhir sesi, Datuak mengajukan 1 pertanyaan reflektif di kotak dialog yang sama dan dijawab pemain dengan **ketik bebas** (bukan pilihan ganda).
+   * **Evaluasi Makna via LLM (`POST /api/carito-eval`):** Jawaban pemain dikirim ke backend untuk dinilai pemahamannya (bukan kecocokan kata persis) dengan 3 status keluaran:
+     * `PASS`: Pemain menangkap inti nilai adat → cerita selesai, membuka/melengkapi entri *Buku Adat*, dan memberi bonus `friendship` Datuak (`+3.0`).
+     * `PARTIAL`: Jawaban sebagian tepat → Datuak meluruskan atau menambahkan petuah singkat, sesi tetap tuntas (reward parsial `+1.5` / `+1.0`).
+     * `RETRY`: Jawaban melenceng atau asal-asalan → Datuak memberi petunjuk halus agar pemain mencoba menjawab ulang.
+   * **Mekanik *Soft Gate*:** Pemain tidak pernah mengalami *hard stuck* — jika tetap gagal setelah batas percobaan ulang, Datuak menjelaskan kesimpulannya langsung dan sesi tetap tuntas.
+5. **Masuk `06:00 PAGI`:** Sekuens selesai dengan transisi cerah pagi, warga sementara dibersihkan, waktu masuk **`06:00 PAGI`**, dan kontrol penuh kembali ke pemain.
+
 ---
 
 ## 3. Sistem Stamina, Ekonomi & Ensiklopedia Budaya
@@ -80,6 +99,7 @@ Progres cerita utama berjalan fleksibel (minimal 7 hari permainan hingga puncak 
 3. **Hari 4–5 — Persiapan Alek:** Latihan *Silek* malam bersama Mak Sati, latihan *Tari Gelombang* bersama Uni Rahmi & Nisa, serta membantu konsumsi/dekorasi di Lapau & Rumah 4 (Uda Hendra).
 4. **Hari 6 — Perlombaan Pra-Alek:** Mengikuti *Malandik* melawan Diki dan *Pacu Kabau* melawan Rehan untuk menghibur warga.
 5. **Hari 7+ — Puncak Alek Nagari:** Acara adat digelar di halaman Rumah Gadang dan Lapangan Tengah. Ending dan dialog penutup berubah menyesuaikan skor kedekatan warga, status hubungan romansa (atau status *dunsanak* pasca-twist Nadya), serta kelengkapan Buku Adat.
+6. **Milestone Pertengahan — Hari 14 (Twist Sasuku Nadya):** Jika pemain belum menanyakan suku Nadya secara mandiri dan statusnya masih tersembunyi (`suku_revealed === false`) dengan `affection >= 50`, adegan pengungkapan *sasuku* (Chaniago) otomatis terpicu paling lambat pada **Hari 14** (atau lebih cepat begitu `affection >= 80`), agar *plot twist* jatuh pas di pertengahan progres.
 
 ---
 

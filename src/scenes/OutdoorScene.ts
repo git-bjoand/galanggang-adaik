@@ -28,7 +28,17 @@ import {
   SipakRole,
   SipakTekongAI,
 } from '../ai/SipakTekongAI';
-import { hasLineOfSight } from '../ai/LineOfSight';
+import { hasLineOfSight, normalizeAngle } from '../ai/LineOfSight';
+import {
+  NpcWanderAI,
+  OUTDOOR_ACTIVITY_ZONES,
+  OUTDOOR_NPC_SCHEDULES,
+  OUTDOOR_NPC_SPEEDS,
+  getNpcGreetingPack,
+  type FacingDirection,
+} from '../ai/NpcWanderAI';
+import type { NpcId } from '../data/npcProfiles';
+import { socialState, type NpcSocialState } from '../state/SocialState';
 
 interface OutdoorInitData {
   spawnX?: number;
@@ -90,11 +100,35 @@ interface Firefly {
 }
 
 interface NpcVisual {
+  npcId: NpcId;
   interactableId: string;
+  displayName: string;
   sprite: Phaser.GameObjects.Sprite;
   label: Phaser.GameObjects.Text;
+  ai: NpcWanderAI;
   x: number;
   y: number;
+  lastApproachRollMs: number;
+  wasInGreetRange: boolean;
+  lastGreetingText: string | null;
+  lastGreetingAtMs: number;
+}
+
+interface ActiveGreetingBubble {
+  npc: NpcVisual;
+  text: string;
+  container: Phaser.GameObjects.Container;
+  hitArea: Phaser.GameObjects.Rectangle;
+  timerFill: Phaser.GameObjects.Rectangle;
+  timerMaxW: number;
+  remainingMs: number;
+  durationMs: number;
+}
+
+interface ReactionBubble {
+  npc: NpcVisual;
+  container: Phaser.GameObjects.Container;
+  remainingMs: number;
 }
 
 interface SipakMatchState {
@@ -120,6 +154,17 @@ const SIPAK_COUNTDOWN_SEC = 8;
 const SIPAK_DURATION_SEC = 60;
 const SIPAK_TAG_DIST = 28;
 const AI_AUTO_TAG_MS = 300;
+
+// Lapis 1 Greeting constants (docs/social_ai_npc_roster.md Section 4)
+const GREET_PROXIMITY_PX = 115;
+const GREET_CLOSE_RADIUS_PX = 78;
+const GREET_VIEW_HALF_FOV_RAD = (65 * Math.PI) / 180;
+const GREET_CHANCE = 0.45;
+const GREET_DURATION_MS = 4500;
+const GREET_APPROACH_COOLDOWN_MS = 10_000;
+const GREET_GLOBAL_COOLDOWN_MIN_MS = 60_000;
+const GREET_GLOBAL_COOLDOWN_MAX_MS = 90_000;
+const GREET_CONTINUITY_WINDOW_MS = 10_000;
 
 const ROOF_PATCHES: RoofPatchSpec[] = [
   { key: 'occluder-rg-roof', x: 362, y: 34, depth: 196 },
@@ -242,6 +287,12 @@ export class OutdoorScene extends Phaser.Scene {
   private sipakDebugOn = false;
   private debugGraphics!: Phaser.GameObjects.Graphics;
 
+  // Lapis 1 Living NPC Greeting state
+  private activeGreeting: ActiveGreetingBubble | null = null;
+  private reactionBubbles: ReactionBubble[] = [];
+  private nextGlobalGreetAllowedMs = 0;
+  private lastGreetClickTime = -1;
+
   // Controls
   private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
   private keyW!: Phaser.Input.Keyboard.Key;
@@ -250,6 +301,7 @@ export class OutdoorScene extends Phaser.Scene {
   private keyD!: Phaser.Input.Keyboard.Key;
   private keyShift!: Phaser.Input.Keyboard.Key;
   private keyE!: Phaser.Input.Keyboard.Key;
+  private keyG!: Phaser.Input.Keyboard.Key;
   private keySpace!: Phaser.Input.Keyboard.Key;
   private keyF2!: Phaser.Input.Keyboard.Key;
 
@@ -281,6 +333,10 @@ export class OutdoorScene extends Phaser.Scene {
     this.waterwheelSprite = null;
     this.npcSipakLabel = null;
     this.npcVisuals = [];
+    this.activeGreeting = null;
+    this.reactionBubbles = [];
+    this.nextGlobalGreetAllowedMs = 0;
+    this.lastGreetClickTime = -1;
     this.riverRipples = [];
     this.splashPuffs = [];
     this.lanternGlows = [];
@@ -331,7 +387,14 @@ export class OutdoorScene extends Phaser.Scene {
       this.refreshTimeTint();
     });
 
+    this.events.on(Phaser.Scenes.Events.PAUSE, () => {
+      audioEngine.setFootsteps(false);
+    });
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      audioEngine.setFootsteps(false);
+      this.clearActiveGreetingWithoutPenalty();
+      this.clearAllReactionBubbles();
       this.cleanupSipakMatch(false);
       this.cleanupEventBus();
       if (this.unsubscribeState) {
@@ -637,16 +700,71 @@ export class OutdoorScene extends Phaser.Scene {
     }
   }
 
+  private ensureNpcAnimations(npcId: NpcId): void {
+    if (!this.textures.exists(npcId)) return;
+    const walkDirs: Array<{ name: FacingDirection; row: number }> = [
+      { name: 'down', row: 0 },
+      { name: 'up', row: 1 },
+      { name: 'left', row: 2 },
+      { name: 'right', row: 3 },
+    ];
+
+    for (const { name, row } of walkDirs) {
+      const start = row * 6;
+      const end = start + 5;
+      const walkKey = `${npcId}-walk-${name}`;
+      if (!this.anims.exists(walkKey)) {
+        this.anims.create({
+          key: walkKey,
+          frames: this.anims.generateFrameNumbers(npcId, { start, end }),
+          frameRate: 9,
+          repeat: -1,
+        });
+      }
+
+      if (name !== 'down') {
+        const idleDirKey = `${npcId}-idle-${name}`;
+        if (!this.anims.exists(idleDirKey)) {
+          this.anims.create({
+            key: idleDirKey,
+            frames: [{ key: npcId, frame: start }],
+            frameRate: 1,
+            repeat: 0,
+          });
+        }
+      }
+    }
+
+    for (const idleKey of [`${npcId}-idle`, `${npcId}-idle-down`]) {
+      if (!this.anims.exists(idleKey)) {
+        this.anims.create({
+          key: idleKey,
+          frames: this.anims.generateFrameNumbers(npcId, { start: 24, end: 29 }),
+          frameRate: 5,
+          repeat: -1,
+        });
+      }
+    }
+  }
+
   private createNpcSprite(
     interactableId: string,
     x: number,
     y: number,
-    texture: string,
+    npcId: NpcId,
     tag: string
   ): NpcVisual {
-    const sprite = this.add.sprite(x, y, texture, 24).setOrigin(0.5, 1).setDepth(y);
-    if (this.anims.exists(`${texture}-idle`)) {
-      sprite.anims.play(`${texture}-idle`, true);
+    this.ensureNpcAnimations(npcId);
+
+    const sprite = this.add
+      .sprite(x, y, npcId, 24)
+      .setOrigin(0.5, 1)
+      .setDepth(y)
+      .setInteractive({ useHandCursor: true });
+    if (this.anims.exists(`${npcId}-idle-down`)) {
+      sprite.anims.play(`${npcId}-idle-down`, true);
+    } else if (this.anims.exists(`${npcId}-idle`)) {
+      sprite.anims.play(`${npcId}-idle`, true);
     }
 
     const label = this.add
@@ -662,7 +780,50 @@ export class OutdoorScene extends Phaser.Scene {
       .setDepth(7400)
       .setVisible(false);
 
-    const visual: NpcVisual = { interactableId, sprite, label, x, y };
+    const fallbackZone = OUTDOOR_ACTIVITY_ZONES.lapangan;
+    const schedule = OUTDOOR_NPC_SCHEDULES[npcId] ?? {
+      PAGI: fallbackZone,
+      SIANG: fallbackZone,
+      SORE: fallbackZone,
+      MALAM: fallbackZone,
+    };
+
+    const ai = new NpcWanderAI({
+      npcId,
+      startPos: { x, y },
+      collisionGrid: this.collisionGrid,
+      tileSize: TILE_SIZE,
+      walkSpeed: OUTDOOR_NPC_SPEEDS[npcId] ?? 42,
+      schedule,
+    });
+
+    const visual: NpcVisual = {
+      npcId,
+      interactableId,
+      displayName: tag,
+      sprite,
+      label,
+      ai,
+      x,
+      y,
+      lastApproachRollMs: -GREET_APPROACH_COOLDOWN_MS,
+      wasInGreetRange: false,
+      lastGreetingText: null,
+      lastGreetingAtMs: -GREET_CONTINUITY_WINDOW_MS,
+    };
+
+    sprite.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.leftButtonDown() || this.isInputBlocked() || this.sipak?.active) {
+        return;
+      }
+      if (this.activeGreeting && this.activeGreeting.npc.npcId === npcId) {
+        this.ensureAudioStarted();
+        this.lastGreetClickTime = pointer.downTime;
+        pointer.event?.stopPropagation();
+        this.resolveActiveGreeting('REPLIED');
+      }
+    });
+
     this.npcVisuals.push(visual);
     return visual;
   }
@@ -682,7 +843,10 @@ export class OutdoorScene extends Phaser.Scene {
     this.createNpcSprite('npc_pacu', LANDMARKS.npcPacu.x, LANDMARKS.npcPacu.y, 'mak_darman', 'Mak Darman');
     this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'diki', 'Diki');
     this.createNpcSprite('npc_silek', LANDMARKS.npcSilek.x, LANDMARKS.npcSilek.y, 'mak_sati', 'Mak Sati');
-    this.createNpcSprite('lapau', LANDMARKS.npcLapau.x, LANDMARKS.npcLapau.y, 'tek_yanti', 'Tek Yanti');
+    this.createNpcSprite('npc_intan', LANDMARKS.npcIntan.x, LANDMARKS.npcIntan.y, 'intan', 'Intan');
+    this.createNpcSprite('npc_uda_hendra', LANDMARKS.npcUdaHendra.x, LANDMARKS.npcUdaHendra.y, 'uda_hendra', 'Uda Hendra');
+    this.createNpcSprite('npc_niniak_nur', LANDMARKS.npcNiniakNur.x, LANDMARKS.npcNiniakNur.y, 'niniak_nur', 'Niniak Nur');
+    this.createNpcSprite('npc_nadya', LANDMARKS.npcNadya.x, LANDMARKS.npcNadya.y, 'nadya', 'Nadya');
 
     // 1. Portal: Rumah Gadang
     this.interactables.push({
@@ -768,38 +932,15 @@ export class OutdoorScene extends Phaser.Scene {
       onInteract: () => this.interactRangkiang(),
     });
 
-    // 6. Lapau (Buy Makanan Lapau Rp 500)
+    // 6. Portal: Lapau Tek Yanti
     this.interactables.push({
-      id: 'lapau',
-      x: LANDMARKS.lapauInteract.x,
-      y: LANDMARKS.lapauInteract.y,
-      radius: 48,
+      id: 'portal_lapau',
+      x: LANDMARKS.lapauDoor.x,
+      y: LANDMARKS.lapauDoor.y,
+      radius: 38,
       disabledDuringSipak: true,
-      getLabel: () => 'Lapau Minang (Beli Makanan)',
-      onInteract: () => {
-        audioEngine.sfxInteract();
-        this.game.events.emit('ui:dialog', {
-          speaker: 'Tek Yanti',
-          npcId: 'tek_yanti',
-          npcExpression: 'happy',
-          text: 'Singgah makan, Nak! Beli Makanan Lapau (Nasi Kapau hangat, +35 Stamina) seharga Rp 500?',
-          lines: DIALOGUES.lapau.lines,
-          confirmLabel: 'Beli Rp 500',
-          onConfirm: () => {
-            if (gameState.spendMoney(500)) {
-              gameState.addMakanan(1);
-              audioEngine.sfxCoin();
-              this.game.events.emit(
-                'ui:toast',
-                'Membeli 1 Makanan Lapau! Pilih Slot [5] lalu tekan [E] untuk makan.',
-                '#a5d6a7'
-              );
-            } else {
-              this.game.events.emit('ui:toast', 'Uang tidak cukup (butuh Rp 500)!', '#ef9a9a');
-            }
-          },
-        });
-      },
+      getLabel: () => 'Masuk Lapau Tek Yanti',
+      onInteract: () => this.enterInterior('LapauScene'),
     });
 
     // 7. Sipak Tekong (Center plaza cans + NPC)
@@ -906,6 +1047,104 @@ export class OutdoorScene extends Phaser.Scene {
           DIALOGUES.npc_silek.lines
         ),
     });
+
+    // 12. Warga Nagari — Intan
+    this.interactables.push({
+      id: 'npc_intan',
+      x: LANDMARKS.npcIntan.x,
+      y: LANDMARKS.npcIntan.y,
+      radius: 44,
+      disabledDuringSipak: true,
+      getLabel: () => 'Bicara dengan Intan',
+      onInteract: () =>
+        this.openOutdoorNpcDialog(
+          'intan',
+          'Intan',
+          'happy',
+          DIALOGUES.npc_intan?.lines,
+          DIALOGUES.npc_intan?.lines[0]?.text ?? 'Halo, Rizal!'
+        ),
+    });
+
+    // 13. Warga Nagari — Uda Hendra
+    this.interactables.push({
+      id: 'npc_uda_hendra',
+      x: LANDMARKS.npcUdaHendra.x,
+      y: LANDMARKS.npcUdaHendra.y,
+      radius: 44,
+      disabledDuringSipak: true,
+      getLabel: () => 'Bicara dengan Uda Hendra',
+      onInteract: () =>
+        this.openOutdoorNpcDialog(
+          'uda_hendra',
+          'Uda Hendra',
+          'happy',
+          DIALOGUES.npc_uda_hendra?.lines,
+          DIALOGUES.npc_uda_hendra?.lines[0]?.text ?? 'Halo, Rizal!'
+        ),
+    });
+
+    // 14. Warga Nagari — Niniak Nur
+    this.interactables.push({
+      id: 'npc_niniak_nur',
+      x: LANDMARKS.npcNiniakNur.x,
+      y: LANDMARKS.npcNiniakNur.y,
+      radius: 44,
+      disabledDuringSipak: true,
+      getLabel: () => 'Bicara dengan Niniak Nur',
+      onInteract: () =>
+        this.openOutdoorNpcDialog(
+          'niniak_nur',
+          'Niniak Nur',
+          'happy',
+          DIALOGUES.npc_niniak_nur?.lines,
+          DIALOGUES.npc_niniak_nur?.lines[0]?.text ?? 'Halo, Rizal!'
+        ),
+    });
+
+    // 15. Warga Nagari — Nadya
+    this.interactables.push({
+      id: 'npc_nadya',
+      x: LANDMARKS.npcNadya.x,
+      y: LANDMARKS.npcNadya.y,
+      radius: 44,
+      disabledDuringSipak: true,
+      getLabel: () => 'Bicara dengan Nadya',
+      onInteract: () =>
+        this.openOutdoorNpcDialog(
+          'nadya',
+          'Nadya',
+          'happy',
+          DIALOGUES.npc_nadya?.lines,
+          DIALOGUES.npc_nadya?.lines[0]?.text ?? 'Halo, Rizal!'
+        ),
+    });
+  }
+
+  private openOutdoorNpcDialog(
+    npcId: NpcId,
+    speaker: string,
+    npcExpression: string,
+    baseLines: DialogLine[] | undefined,
+    fallbackText: string
+  ): void {
+    audioEngine.sfxInteract();
+    socialState.markMet(npcId);
+    const greetText = this.consumeGreetingContinuity(npcId);
+    const lines: DialogLine[] | undefined = greetText
+      ? [
+          { speaker, expression: 'happy', text: greetText, side: 'right' },
+          ...(baseLines ?? [{ speaker, expression: npcExpression, text: fallbackText, side: 'right' }]),
+        ]
+      : baseLines;
+
+    this.game.events.emit('ui:dialog', {
+      speaker,
+      npcId,
+      npcExpression: greetText ? 'happy' : npcExpression,
+      text: greetText ?? fallbackText,
+      lines,
+    });
   }
 
   private tryLaunchActivity(
@@ -919,23 +1158,43 @@ export class OutdoorScene extends Phaser.Scene {
     lines?: DialogLine[]
   ): void {
     audioEngine.sfxInteract();
+    let greetText: string | null = null;
+    if (npcId !== 'rizal') {
+      socialState.markMet(npcId);
+      greetText = this.consumeGreetingContinuity(npcId);
+    }
+
     const check = canStartActivity(activityId, gameState);
     if (!check.allowed) {
+      const reasonText = check.reason ?? 'Aktivitas ini belum tersedia pada jam sekarang.';
       this.game.events.emit('ui:dialog', {
         speaker,
         npcId,
-        npcExpression: 'neutral',
-        text: check.reason ?? 'Aktivitas ini belum tersedia pada jam sekarang.',
+        npcExpression: greetText ? 'happy' : 'neutral',
+        text: greetText ?? reasonText,
+        lines: greetText
+          ? [
+              { speaker, expression: 'happy', text: greetText, side: 'right' },
+              { speaker, expression: 'neutral', text: reasonText, side: 'right' },
+            ]
+          : undefined,
       });
       return;
     }
 
+    const finalLines: DialogLine[] | undefined = greetText
+      ? [
+          { speaker, expression: 'happy', text: greetText, side: 'right' },
+          ...(lines ?? [{ speaker, expression: npcExpression, text: readyText, side: 'right' }]),
+        ]
+      : lines;
+
     this.game.events.emit('ui:dialog', {
       speaker,
       npcId,
-      npcExpression,
-      text: readyText,
-      lines,
+      npcExpression: greetText ? 'happy' : npcExpression,
+      text: greetText ?? readyText,
+      lines: finalLines,
       confirmLabel,
       onConfirm: () => this.launchMiniGame(sceneKey),
     });
@@ -1015,15 +1274,33 @@ export class OutdoorScene extends Phaser.Scene {
     this.keyD = kb.addKey(Phaser.Input.Keyboard.KeyCodes.D);
     this.keyShift = kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
     this.keyE = kb.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.keyG = kb.addKey(Phaser.Input.Keyboard.KeyCodes.G);
     this.keySpace = kb.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
     this.keyF2 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.F2);
 
-    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      this.ensureAudioStarted();
-      if (pointer.leftButtonDown() && !this.isInputBlocked()) {
+    this.input.on(
+      'pointerdown',
+      (pointer: Phaser.Input.Pointer, currentlyOver: Phaser.GameObjects.GameObject[]) => {
+        this.ensureAudioStarted();
+        if (!pointer.leftButtonDown() || this.isInputBlocked()) return;
+
+        // If click already replied to an active Lapis 1 greeting bubble/sprite, don't trigger interact/hotbar
+        if (this.lastGreetClickTime === pointer.downTime) {
+          return;
+        }
+        if (
+          this.activeGreeting &&
+          (currentlyOver.includes(this.activeGreeting.hitArea) ||
+            currentlyOver.includes(this.activeGreeting.npc.sprite))
+        ) {
+          this.lastGreetClickTime = pointer.downTime;
+          this.resolveActiveGreeting('REPLIED');
+          return;
+        }
+
         this.tryInteractOrUseItem();
       }
-    });
+    );
   }
 
   private ensureAudioStarted(): void {
@@ -1237,6 +1514,11 @@ export class OutdoorScene extends Phaser.Scene {
       this.player.anims.play(`rizal-idle-${this.facing}`, true);
       this.promptBox.setVisible(false);
       this.kincirBarContainer.setVisible(false);
+      audioEngine.setFootsteps(false);
+      // Living world: talking NPC stops & faces Rizal while OTHER villagers keep wandering!
+      if (!this.transitioning && !this.sipak?.active) {
+        this.updateLivingNpcs(time, delta, true);
+      }
       return;
     }
 
@@ -1262,6 +1544,7 @@ export class OutdoorScene extends Phaser.Scene {
     }
     const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
     const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+    audioEngine.setFootsteps(moving, sprinting);
 
     if (moving) {
       const len = Math.hypot(vx, vy);
@@ -1293,11 +1576,19 @@ export class OutdoorScene extends Phaser.Scene {
       return;
     }
 
-    // Nearest interactable
+    // Living NPC movement FSM + Lapis 1 Greeting Bubble system
+    this.updateLivingNpcs(time, delta, false);
+
+    // Nearest interactable (uses live synced NPC positions)
     this.updateNearestInteractable();
 
     // Handle hold-to-open Kincir Air when standing near waterwheel & sawah is PLANTED
     this.updateKincirAirHold(delta);
+
+    if (this.activeGreeting && Phaser.Input.Keyboard.JustDown(this.keyG)) {
+      this.ensureAudioStarted();
+      this.resolveActiveGreeting('REPLIED');
+    }
 
     if (Phaser.Input.Keyboard.JustDown(this.keyE) || Phaser.Input.Keyboard.JustDown(this.keySpace)) {
       this.ensureAudioStarted();
@@ -1332,7 +1623,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.promptBox.setVisible(false);
     }
 
-    // Show clean NPC name tags only when nearby & not already showing promptBox for that NPC
+    // Show clean NPC name tags only when nearby & not already showing promptBox or speech bubble for that NPC
     for (const npc of this.npcVisuals) {
       if (!npc.sprite.visible || this.sipak?.active) {
         npc.label.setVisible(false);
@@ -1340,7 +1631,10 @@ export class OutdoorScene extends Phaser.Scene {
       }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
       const suppressedByPrompt = best?.id === npc.interactableId;
-      npc.label.setVisible(dist <= 135 && !suppressedByPrompt);
+      const suppressedByBubble =
+        this.activeGreeting?.npc === npc ||
+        this.reactionBubbles.some((rb) => rb.npc === npc);
+      npc.label.setVisible(dist <= 135 && !suppressedByPrompt && !suppressedByBubble);
     }
   }
 
@@ -1560,7 +1854,7 @@ export class OutdoorScene extends Phaser.Scene {
     );
   }
 
-  private enterInterior(sceneKey: 'RumahGadangScene' | 'SurauScene'): void {
+  private enterInterior(sceneKey: 'RumahGadangScene' | 'SurauScene' | 'LapauScene'): void {
     if (this.transitioning) return;
     this.transitioning = true;
     audioEngine.sfxInteract();
@@ -1572,6 +1866,8 @@ export class OutdoorScene extends Phaser.Scene {
 
   private launchMiniGame(sceneKey: string): void {
     if (this.transitioning) return;
+    this.clearActiveGreetingWithoutPenalty();
+    this.clearAllReactionBubbles();
     this.input.keyboard?.resetKeys();
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     body.setVelocity(0, 0);
@@ -1581,10 +1877,429 @@ export class OutdoorScene extends Phaser.Scene {
   }
 
   // =========================================================================
+  // LIVING NPC MOVEMENT FSM & LAPIS 1 GREETING BUBBLE SYSTEM
+  // =========================================================================
+
+  private updateLivingNpcs(time: number, delta: number, inputBlocked: boolean): void {
+    const activeDialogNpcId = (this.registry.get('activeDialogNpcId') as string | null) ?? null;
+    const playerPos = { x: this.player.x, y: this.player.y };
+    const timeOfDay = gameState.timeOfDay;
+
+    for (const npc of this.npcVisuals) {
+      if (!npc.sprite.visible) continue;
+
+      const isTalkingToPlayer = activeDialogNpcId === npc.npcId;
+      const res = npc.ai.update({
+        deltaMs: delta,
+        nowMs: time,
+        timeOfDay,
+        playerPos,
+        isTalkingToPlayer,
+        paused: false,
+      });
+
+      npc.x = res.x;
+      npc.y = res.y;
+      npc.sprite.setPosition(res.x, res.y);
+      npc.sprite.setDepth(res.y);
+      npc.label.setPosition(Math.round(res.x), Math.round(res.y - 46));
+
+      // Keep corresponding InteractableDef live-synced so [E] always follows moving NPCs
+      const interactable = this.interactables.find((it) => it.id === npc.interactableId);
+      if (interactable) {
+        interactable.x = res.x;
+        interactable.y = res.y;
+      }
+
+      // Directional walk / idle animations
+      this.playNpcAnim(npc, res.moving, res.facing);
+
+      // Lapis 1 Greeting proximity evaluation (strictly disabled when inputBlocked or Sipak active)
+      if (!inputBlocked && !this.sipak?.active) {
+        this.evaluateNpcGreetingProximity(npc, time, res.facingRad);
+      }
+    }
+
+    this.updateActiveGreetingBubble(delta, inputBlocked);
+    this.updateReactionBubbles(delta);
+  }
+
+  private playNpcAnim(npc: NpcVisual, moving: boolean, facing: FacingDirection): void {
+    const targetKey = moving
+      ? `${npc.npcId}-walk-${facing}`
+      : `${npc.npcId}-idle-${facing}`;
+
+    if (this.anims.exists(targetKey)) {
+      npc.sprite.anims.play(targetKey, true);
+    } else if (this.anims.exists(`${npc.npcId}-idle`)) {
+      npc.sprite.anims.play(`${npc.npcId}-idle`, true);
+    }
+  }
+
+  private isPlayerInGreetViewBox(npc: NpcVisual, facingRad: number): boolean {
+    const dx = this.player.x - npc.x;
+    const dy = this.player.y - npc.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist > GREET_PROXIMITY_PX) return false;
+    if (dist <= GREET_CLOSE_RADIUS_PX) return true;
+
+    const angleToPlayer = Math.atan2(dy, dx);
+    const angleDiff = Math.abs(normalizeAngle(angleToPlayer - facingRad));
+    return angleDiff <= GREET_VIEW_HALF_FOV_RAD;
+  }
+
+  private evaluateNpcGreetingProximity(npc: NpcVisual, nowMs: number, facingRad: number): void {
+    const inRange = this.isPlayerInGreetViewBox(npc, facingRad);
+    const justEntered = inRange && !npc.wasInGreetRange;
+    npc.wasInGreetRange = inRange;
+
+    if (!justEntered) return;
+    if (this.activeGreeting) return;
+    if (nowMs < this.nextGlobalGreetAllowedMs) return;
+    if (nowMs - npc.lastApproachRollMs < GREET_APPROACH_COOLDOWN_MS) return;
+
+    // Strict Lapis 1 rule: ONLY met NPCs who have not greeted today can trigger auto-greeting!
+    const state = socialState.getState(npc.npcId);
+    if (!state.hasMet || state.greetedToday) return;
+
+    npc.lastApproachRollMs = nowMs;
+    if (Math.random() < GREET_CHANCE) {
+      this.startNpcGreeting(npc, nowMs);
+    }
+  }
+
+  private startNpcGreeting(npc: NpcVisual, nowMs: number): void {
+    const pack = getNpcGreetingPack(npc.npcId);
+    const greetText =
+      pack.greetings[Math.floor(Math.random() * pack.greetings.length)] ?? `Oi Zal!`;
+
+    npc.ai.enterGreet({ x: this.player.x, y: this.player.y });
+    npc.lastGreetingText = greetText;
+    npc.lastGreetingAtMs = nowMs;
+    this.nextGlobalGreetAllowedMs =
+      nowMs + Phaser.Math.Between(GREET_GLOBAL_COOLDOWN_MIN_MS, GREET_GLOBAL_COOLDOWN_MAX_MS);
+
+    const bx = Math.round(Phaser.Math.Clamp(npc.x, 86, WORLD_SIZE - 86));
+    const by = Math.round(Math.max(36, npc.y - 54));
+
+    const container = this.add.container(bx, by).setDepth(8200);
+
+    const msgText = this.add
+      .text(0, -5, greetText, {
+        fontFamily: 'monospace',
+        fontSize: '7.5px',
+        color: '#231309',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 0.5);
+
+    const hintText = this.add
+      .text(0, 5, '[Klik / G] Sapa Balik', {
+        fontFamily: 'monospace',
+        fontSize: '6px',
+        color: '#1b5e20',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 0.5);
+
+    const padX = 12;
+    const bubbleW = Math.max(92, Math.round(Math.max(msgText.width, hintText.width) + padX));
+    const bubbleH = 26;
+    const timerMaxW = bubbleW - 8;
+
+    const bg = this.add
+      .rectangle(0, 0, bubbleW, bubbleH, 0xfff6dc, 0.97)
+      .setStrokeStyle(1.5, 0x3b2110)
+      .setInteractive({ useHandCursor: true });
+
+    const tail = this.add
+      .triangle(0, bubbleH / 2 + 2, -4, -3, 4, -3, 0, 3, 0xfff6dc)
+      .setStrokeStyle(1, 0x3b2110);
+
+    const timerTrack = this.add
+      .rectangle(0, bubbleH / 2 - 2.5, timerMaxW, 2.5, 0x3b2110, 0.25)
+      .setOrigin(0.5, 0.5);
+
+    const timerFill = this.add
+      .rectangle(-timerMaxW / 2, bubbleH / 2 - 2.5, timerMaxW, 2.5, 0x43a047, 1)
+      .setOrigin(0, 0.5);
+
+    container.add([tail, bg, msgText, hintText, timerTrack, timerFill]);
+    container.setScale(0.75);
+    this.tweens.add({
+      targets: container,
+      scale: 1,
+      duration: 140,
+      ease: 'Back.easeOut',
+    });
+
+    bg.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (!pointer.leftButtonDown() || this.isInputBlocked() || this.sipak?.active) {
+        return;
+      }
+      this.ensureAudioStarted();
+      this.lastGreetClickTime = pointer.downTime;
+      pointer.event?.stopPropagation();
+      this.resolveActiveGreeting('REPLIED');
+    });
+
+    this.activeGreeting = {
+      npc,
+      text: greetText,
+      container,
+      hitArea: bg,
+      timerFill,
+      timerMaxW,
+      remainingMs: GREET_DURATION_MS,
+      durationMs: GREET_DURATION_MS,
+    };
+  }
+
+  private updateActiveGreetingBubble(delta: number, inputBlocked: boolean): void {
+    const active = this.activeGreeting;
+    if (!active) return;
+
+    // Follow NPC head smoothly
+    const bx = Math.round(Phaser.Math.Clamp(active.npc.x, 86, WORLD_SIZE - 86));
+    const by = Math.round(Math.max(36, active.npc.y - 54));
+    active.container.setPosition(bx, by);
+
+    // Pause countdown cleanly while a modal (e.g. Encyclopedia / another dialog) is open
+    if (inputBlocked) return;
+
+    active.remainingMs -= delta;
+    const ratio = Phaser.Math.Clamp(active.remainingMs / active.durationMs, 0, 1);
+    active.timerFill.width = Math.max(0, Math.round(active.timerMaxW * ratio));
+
+    if (ratio <= 0.33) {
+      active.timerFill.setFillStyle(0xe53935, 1);
+    } else if (ratio <= 0.62) {
+      active.timerFill.setFillStyle(0xfb8c00, 1);
+    } else {
+      active.timerFill.setFillStyle(0x43a047, 1);
+    }
+
+    if (active.remainingMs <= 0) {
+      this.resolveActiveGreeting('IGNORED');
+    }
+  }
+
+  private resolveActiveGreeting(
+    action: 'REPLIED' | 'IGNORED',
+    options?: { silentBubble?: boolean }
+  ): void {
+    const active = this.activeGreeting;
+    if (!active) return;
+
+    this.activeGreeting = null;
+    const { npc } = active;
+    active.container.destroy();
+    npc.ai.exitGreet();
+
+    if (action === 'REPLIED') {
+      npc.lastGreetingAtMs = this.time.now;
+    } else {
+      npc.lastGreetingText = null;
+    }
+
+    const prevState = socialState.getState(npc.npcId);
+    const localResult = socialState.applyGreetLocal(npc.npcId, action);
+    void this.syncGreetToServer(npc.npcId, action, prevState);
+
+    const pack = getNpcGreetingPack(npc.npcId);
+    if (action === 'REPLIED') {
+      audioEngine.sfxInteract();
+      if (!options?.silentBubble) {
+        const replyLine =
+          pack.replied[Math.floor(Math.random() * pack.replied.length)] ?? 'Mantap, Zal!';
+        this.spawnNpcReactionBubble(npc, replyLine, false, 1900);
+      }
+      const popupColor = localResult.scoreDelta > 0 ? '#69f0ae' : '#b9f6ca';
+      this.spawnSocialDeltaPopup(npc.x, npc.y - 52, localResult.popupText, popupColor, false);
+    } else {
+      const ignoreLine =
+        pack.ignored[Math.floor(Math.random() * pack.ignored.length)] ?? 'Sombong kali...';
+      this.spawnNpcReactionBubble(npc, ignoreLine, true, 2300);
+      this.spawnSocialDeltaPopup(npc.x, npc.y - 52, localResult.popupText, '#ff5252', true);
+    }
+  }
+
+  private clearActiveGreetingWithoutPenalty(): void {
+    if (!this.activeGreeting) return;
+    const { npc, container } = this.activeGreeting;
+    this.activeGreeting = null;
+    container.destroy();
+    npc.ai.exitGreet();
+  }
+
+  private consumeGreetingContinuity(npcId: NpcId): string | null {
+    if (this.activeGreeting && this.activeGreeting.npc.npcId === npcId) {
+      const greetText = this.activeGreeting.text;
+      this.resolveActiveGreeting('REPLIED', { silentBubble: true });
+      const npc = this.npcVisuals.find((n) => n.npcId === npcId);
+      if (npc) npc.lastGreetingText = null;
+      return greetText;
+    }
+
+    const npc = this.npcVisuals.find((n) => n.npcId === npcId);
+    if (
+      npc &&
+      npc.lastGreetingText &&
+      this.time.now - npc.lastGreetingAtMs <= GREET_CONTINUITY_WINDOW_MS
+    ) {
+      const greetText = npc.lastGreetingText;
+      npc.lastGreetingText = null;
+      return greetText;
+    }
+    return null;
+  }
+
+  private async syncGreetToServer(
+    npcId: NpcId,
+    action: 'REPLIED' | 'IGNORED',
+    prevState: NpcSocialState
+  ): Promise<void> {
+    if (typeof fetch !== 'function') return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 3000);
+    try {
+      const res = await fetch('/api/npc/greet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          npcId,
+          action,
+          npcState: prevState,
+        }),
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { friendship?: number };
+      if (typeof data.friendship === 'number' && Number.isFinite(data.friendship)) {
+        socialState.applyServerUpdate(npcId, {
+          friendship: data.friendship,
+          greetedToday: true,
+          hasMet: true,
+        });
+      }
+    } catch {
+      // Offline / backend unavailable: local fallback already applied cleanly.
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private spawnNpcReactionBubble(
+    npc: NpcVisual,
+    text: string,
+    isNegative: boolean,
+    durationMs: number
+  ): void {
+    // Replace any existing reaction bubble on the same NPC
+    for (let i = this.reactionBubbles.length - 1; i >= 0; i--) {
+      if (this.reactionBubbles[i].npc === npc) {
+        this.reactionBubbles[i].container.destroy();
+        this.reactionBubbles.splice(i, 1);
+      }
+    }
+
+    const bx = Math.round(Phaser.Math.Clamp(npc.x, 86, WORLD_SIZE - 86));
+    const by = Math.round(Math.max(30, npc.y - 52));
+    const container = this.add.container(bx, by).setDepth(8150);
+
+    const txt = this.add
+      .text(0, 0, text, {
+        fontFamily: 'monospace',
+        fontSize: '7px',
+        color: isNegative ? '#ffd6d6' : '#e8f5e9',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+
+    const bgW = Math.max(76, Math.round(txt.width + 12));
+    const bgH = 16;
+    const bg = this.add
+      .rectangle(0, 0, bgW, bgH, isNegative ? 0x3b1212 : 0x18301c, 0.94)
+      .setStrokeStyle(1, isNegative ? 0xef5350 : 0x66bb6a);
+
+    container.add([bg, txt]);
+    this.reactionBubbles.push({
+      npc,
+      container,
+      remainingMs: durationMs,
+    });
+  }
+
+  private updateReactionBubbles(delta: number): void {
+    for (let i = this.reactionBubbles.length - 1; i >= 0; i--) {
+      const rb = this.reactionBubbles[i];
+      rb.remainingMs -= delta;
+      const bx = Math.round(Phaser.Math.Clamp(rb.npc.x, 86, WORLD_SIZE - 86));
+      const by = Math.round(Math.max(30, rb.npc.y - 52));
+      rb.container.setPosition(bx, by);
+      if (rb.remainingMs <= 350) {
+        rb.container.setAlpha(Math.max(0, rb.remainingMs / 350));
+      }
+      if (rb.remainingMs <= 0) {
+        rb.container.destroy();
+        this.reactionBubbles.splice(i, 1);
+      }
+    }
+  }
+
+  private clearAllReactionBubbles(): void {
+    for (const rb of this.reactionBubbles) {
+      rb.container.destroy();
+    }
+    this.reactionBubbles = [];
+  }
+
+  private spawnSocialDeltaPopup(
+    x: number,
+    y: number,
+    text: string,
+    color: string,
+    shake: boolean
+  ): void {
+    const popup = this.add
+      .text(Math.round(x), Math.round(y - 10), text, {
+        fontFamily: 'monospace',
+        fontSize: '9px',
+        color,
+        stroke: '#160b07',
+        strokeThickness: 3,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(8350);
+
+    if (shake) {
+      this.tweens.add({
+        targets: popup,
+        x: popup.x + 3,
+        duration: 55,
+        yoyo: true,
+        repeat: 3,
+      });
+    }
+
+    this.tweens.add({
+      targets: popup,
+      y: popup.y - 24,
+      alpha: 0,
+      duration: shake ? 1550 : 1300,
+      ease: 'Cubic.easeOut',
+      onComplete: () => popup.destroy(),
+    });
+  }
+
+  // =========================================================================
   // SIPAK TEKONG PHASE 2 (LIVE HIDE & CHASE WITH NON-CHEATING AI)
   // =========================================================================
 
   private startSipakPhase2(playerRole: SipakRole): void {
+    this.clearActiveGreetingWithoutPenalty();
+    this.clearAllReactionBubbles();
     this.cleanupSipakMatch(false);
     this.game.events.emit('ui:set-hud-visible', true);
 
@@ -1602,6 +2317,9 @@ export class OutdoorScene extends Phaser.Scene {
     this.npcSipakLabel?.setVisible(false);
     for (const npc of this.npcVisuals) {
       npc.label.setVisible(false);
+      if (npc.sprite.visible) {
+        this.playNpcAnim(npc, false, npc.ai.getFacing());
+      }
     }
     this.kalengSprite.setTexture(
       this.textures.exists('kaleng-fallen') ? 'kaleng-fallen' : 'kaleng-stack'
@@ -2022,6 +2740,10 @@ export class OutdoorScene extends Phaser.Scene {
 
     if (restoreVisuals) {
       this.npcSipakSprite?.setVisible(true);
+      const rehanNpc = this.npcVisuals.find((n) => n.interactableId === 'npc_sipak');
+      if (rehanNpc && this.npcSipakSprite) {
+        rehanNpc.ai.setPosition(this.npcSipakSprite.x, this.npcSipakSprite.y);
+      }
       this.kalengSprite?.setTexture('kaleng-stack');
       this.promptBox?.setVisible(false);
     }
