@@ -5,8 +5,18 @@ const TALEMPONG_FREQS = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
 export const BGM_TRACKS = {
   nagari: 'assets/audio/bgm/bansi.mp3',
   silek: 'assets/audio/bgm/soundSIlat.mp3',
+  pacu: 'assets/audio/bgm/soundPacuJawi.mp3',
 } as const;
 const BGM_TRACK_VOLUME = 0.38;
+
+// One-shot sound effects loaded from mp3 (pooled so rapid taps overlap cleanly)
+export const SFX_TRACKS = {
+  whip: 'assets/audio/bgm/pecutJawi.mp3',
+} as const;
+const SFX_TRACK_VOLUME: Record<keyof typeof SFX_TRACKS, number> = {
+  whip: 0.5,
+};
+const SFX_POOL_MAX = 6;
 
 // Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
 const BGM_MELODY: Array<number | null> = [
@@ -32,6 +42,7 @@ export class AudioEngine {
   private bgmTrackUrl: string | null = null;
   private bgmWanted = false;
   private bgmAudioFailed = false;
+  private sfxPools = new Map<keyof typeof SFX_TRACKS, HTMLAudioElement[]>();
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -83,6 +94,13 @@ export class AudioEngine {
     if (this.bgmAudio) {
       this.bgmAudio.volume = muted ? 0 : BGM_TRACK_VOLUME;
     }
+    if (muted) {
+      for (const pool of this.sfxPools.values()) {
+        for (const el of pool) {
+          el.pause();
+        }
+      }
+    }
   }
 
   isMuted(): boolean {
@@ -92,6 +110,51 @@ export class AudioEngine {
   toggleMute(): boolean {
     this.setMuted(!this.muted);
     return this.muted;
+  }
+
+  /**
+   * Play a one-shot mp3 SFX (e.g. whip crack). Uses a small round-robin pool so
+   * rapid taps overlap instead of restarting the same element.
+   * Returns false when the asset is unavailable (caller may play a synth fallback).
+   */
+  playSfxFile(id: keyof typeof SFX_TRACKS, volumeScale = 1): boolean {
+    if (this.muted) return false;
+    if (typeof window === 'undefined' || typeof Audio === 'undefined') return false;
+
+    let pool = this.sfxPools.get(id);
+    if (!pool) {
+      pool = [];
+      this.sfxPools.set(id, pool);
+    }
+
+    let el = pool.find((a) => a.paused || a.ended);
+    if (!el) {
+      if (pool.length >= SFX_POOL_MAX) {
+        el = pool[0];
+      } else {
+        el = new Audio(SFX_TRACKS[id]);
+        el.preload = 'auto';
+        el.addEventListener('error', () => {
+          const idx = pool!.indexOf(el!);
+          if (idx >= 0) pool!.splice(idx, 1);
+        });
+        pool.push(el);
+      }
+    }
+
+    try {
+      el.volume = Math.min(1, SFX_TRACK_VOLUME[id] * volumeScale);
+      el.currentTime = 0;
+      const p = el.play();
+      if (p) {
+        void p.catch(() => {
+          // Autoplay blocked or asset failed; stay silent, synth fallback may run.
+        });
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   getContextTime(): number {
