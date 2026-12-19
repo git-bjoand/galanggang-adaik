@@ -1,0 +1,1842 @@
+import Phaser from 'phaser';
+import {
+  ActivityId,
+  TimeOfDay,
+  gameState,
+} from '../state/GameState';
+import {
+  LANDMARKS,
+  Point,
+  TILE_SIZE,
+  TiledCollisionMap,
+  WORLD_SIZE,
+  extractGrid,
+  extractWaypoints,
+} from '../data/outdoorLayout';
+import { audioEngine } from '../audio/AudioEngine';
+import {
+  AIUpdateResult,
+  SipakRole,
+  SipakTekongAI,
+} from '../ai/SipakTekongAI';
+import { hasLineOfSight } from '../ai/LineOfSight';
+
+interface OutdoorInitData {
+  spawnX?: number;
+  spawnY?: number;
+}
+
+interface InteractableDef {
+  id: string;
+  x: number;
+  y: number;
+  radius: number;
+  promptYOffset?: number;
+  getLabel: () => string;
+  onInteract: () => void;
+  disabledDuringSipak?: boolean;
+}
+
+interface RoofPatchSpec {
+  key: string;
+  x: number;
+  y: number;
+  depth: number;
+}
+
+interface RiverRipple {
+  sprite: Phaser.GameObjects.Image;
+  dist: number;
+  speed: number;
+  phase: number;
+  lateralOffset: number;
+}
+
+interface SplashPuff {
+  sprite: Phaser.GameObjects.Image;
+  originX: number;
+  originY: number;
+  vx: number;
+  vy: number;
+  ageMs: number;
+  lifeMs: number;
+}
+
+interface LanternGlow {
+  sprite: Phaser.GameObjects.Image;
+  phase: number;
+  baseScale: number;
+}
+
+interface Firefly {
+  sprite: Phaser.GameObjects.Image;
+  homeX: number;
+  homeY: number;
+  radiusX: number;
+  radiusY: number;
+  speedX: number;
+  speedY: number;
+  phase: number;
+  blinkSpeed: number;
+}
+
+interface NpcVisual {
+  interactableId: string;
+  sprite: Phaser.GameObjects.Image;
+  label: Phaser.GameObjects.Text;
+  x: number;
+  y: number;
+}
+
+interface SipakMatchState {
+  active: boolean;
+  playerRole: SipakRole;
+  phase: 'COUNTDOWN' | 'ACTIVE';
+  countdownSec: number;
+  timeLeftSec: number;
+  score: number;
+  ai: SipakTekongAI;
+  aiSprite: Phaser.Physics.Arcade.Sprite;
+  aiBubbleText: Phaser.GameObjects.Text;
+  aiStateLabel: Phaser.GameObjects.Text;
+  lastAiState: string;
+  aiTagAccumMs: number;
+  lastResult: AIUpdateResult | null;
+}
+
+const WALK_SPEED = 92;
+const SPRINT_SPEED = 140;
+const KINCIR_HOLD_MS = 1500;
+const SIPAK_COUNTDOWN_SEC = 8;
+const SIPAK_DURATION_SEC = 60;
+const SIPAK_TAG_DIST = 28;
+const AI_AUTO_TAG_MS = 300;
+
+const ROOF_PATCHES: RoofPatchSpec[] = [
+  { key: 'occluder-rg-roof', x: 362, y: 34, depth: 196 },
+  { key: 'occluder-surau-roof', x: 86, y: 48, depth: 196 },
+  { key: 'occluder-flagpole', x: 662, y: 353, depth: 472 },
+  { key: 'occluder-cart', x: 355, y: 408, depth: 454 },
+  { key: 'occluder-gapura', x: 808, y: 438, depth: 564 },
+  { key: 'occluder-rangkiang', x: 920, y: 244, depth: 368 },
+  { key: 'occluder-lapau', x: 734, y: 636, depth: 730 },
+];
+
+const RIVER_WAYPOINTS: Point[] = [
+  { x: 16, y: 566 },
+  { x: 56, y: 572 },
+  { x: 80, y: 616 },
+  { x: 174, y: 618 },
+  { x: 224, y: 632 },
+  { x: 262, y: 682 },
+  { x: 326, y: 702 },
+  { x: 438, y: 706 },
+  { x: 500, y: 726 },
+  { x: 526, y: 760 },
+  { x: 530, y: 848 },
+  { x: 574, y: 902 },
+  { x: 668, y: 912 },
+  { x: 730, y: 912 },
+  { x: 836, y: 910 },
+  { x: 960, y: 908 },
+];
+
+const LANTERN_POINTS: Point[] = [
+  // Surau
+  { x: 132, y: 190 },
+  { x: 194, y: 190 },
+  // Rumah Gadang
+  { x: 444, y: 186 },
+  { x: 504, y: 184 },
+  { x: 566, y: 186 },
+  // Mid-left & Bottom-left houses
+  { x: 138, y: 422 },
+  { x: 134, y: 868 },
+  // Top-right houses
+  { x: 704, y: 122 },
+  { x: 892, y: 124 },
+  { x: 854, y: 264 },
+  // Gapura
+  { x: 822, y: 508 },
+  { x: 922, y: 508 },
+  // Lapau
+  { x: 774, y: 716 },
+  { x: 836, y: 716 },
+];
+
+const FIREFLY_ANCHORS: Point[] = [
+  { x: 112, y: 270 },
+  { x: 290, y: 215 },
+  { x: 340, y: 345 },
+  { x: 650, y: 310 },
+  { x: 760, y: 365 },
+  { x: 915, y: 420 },
+  { x: 270, y: 510 },
+  { x: 70, y: 690 },
+  { x: 190, y: 675 },
+  { x: 310, y: 695 },
+  { x: 455, y: 710 },
+  { x: 590, y: 865 },
+  { x: 685, y: 880 },
+  { x: 890, y: 860 },
+  { x: 730, y: 605 },
+  { x: 480, y: 430 },
+  { x: 255, y: 840 },
+  { x: 425, y: 920 },
+];
+
+export class OutdoorScene extends Phaser.Scene {
+  private spawnPos: Point = { ...LANDMARKS.defaultSpawn };
+  private player!: Phaser.Physics.Arcade.Sprite;
+  private facing: 'down' | 'up' | 'left' | 'right' = 'down';
+  private walls!: Phaser.Physics.Arcade.StaticGroup;
+
+  private collisionGrid: number[][] = [];
+  private losGrid: number[][] = [];
+  private patrolWaypoints: Point[] = [];
+  private hidingNodes: Point[] = [];
+
+  private sawahSprite!: Phaser.GameObjects.Image;
+  private kalengSprite!: Phaser.GameObjects.Image;
+  private npcSipakSprite!: Phaser.GameObjects.Image;
+  private npcSipakLabel: Phaser.GameObjects.Text | null = null;
+  private npcVisuals: NpcVisual[] = [];
+  private waterwheelSprite: Phaser.GameObjects.Sprite | null = null;
+
+  private ambientTint!: Phaser.GameObjects.Rectangle;
+
+  // Ambient world FX pools
+  private riverCumLens: number[] = [];
+  private riverTotalLen = 0;
+  private riverRipples: RiverRipple[] = [];
+  private splashPuffs: SplashPuff[] = [];
+  private lanternGlows: LanternGlow[] = [];
+  private fireflies: Firefly[] = [];
+  private lanternBaseAlpha = 0;
+  private fireflyAlphaScale = 0;
+
+  private interactables: InteractableDef[] = [];
+  private nearestInteractable: InteractableDef | null = null;
+  private promptBox!: Phaser.GameObjects.Container;
+  private promptBg!: Phaser.GameObjects.Rectangle;
+  private promptText!: Phaser.GameObjects.Text;
+
+  // Kincir Air hold progress UI
+  private kincirHoldMs = 0;
+  private kincirBarContainer!: Phaser.GameObjects.Container;
+  private kincirBarFill!: Phaser.GameObjects.Rectangle;
+  private kincirWaterTick = 0;
+
+  // Sipak Tekong Phase 2
+  private sipak: SipakMatchState | null = null;
+  private sipakDebugOn = false;
+  private debugGraphics!: Phaser.GameObjects.Graphics;
+
+  // Controls
+  private cursors!: Phaser.Types.Input.Keyboard.CursorKeys;
+  private keyW!: Phaser.Input.Keyboard.Key;
+  private keyA!: Phaser.Input.Keyboard.Key;
+  private keyS!: Phaser.Input.Keyboard.Key;
+  private keyD!: Phaser.Input.Keyboard.Key;
+  private keyShift!: Phaser.Input.Keyboard.Key;
+  private keyE!: Phaser.Input.Keyboard.Key;
+  private keySpace!: Phaser.Input.Keyboard.Key;
+  private keyF2!: Phaser.Input.Keyboard.Key;
+
+  private transitioning = false;
+  private audioStarted = false;
+  private unsubscribeState: (() => void) | null = null;
+
+  constructor() {
+    super({ key: 'OutdoorScene' });
+  }
+
+  init(data?: OutdoorInitData): void {
+    if (data && typeof data.spawnX === 'number' && typeof data.spawnY === 'number') {
+      this.spawnPos = { x: data.spawnX, y: data.spawnY };
+    } else {
+      this.spawnPos = { ...LANDMARKS.defaultSpawn };
+    }
+  }
+
+  create(): void {
+    this.transitioning = false;
+    this.interactables = [];
+    this.nearestInteractable = null;
+    this.kincirHoldMs = 0;
+    this.sipak = null;
+    this.waterwheelSprite = null;
+    this.npcSipakLabel = null;
+    this.npcVisuals = [];
+    this.riverRipples = [];
+    this.splashPuffs = [];
+    this.lanternGlows = [];
+    this.fireflies = [];
+
+    gameState.setLocation('Nagari Minang');
+    if (this.scene.isActive('UIScene')) {
+      this.scene.bringToTop('UIScene');
+    }
+
+    this.physics.world.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
+    this.add.image(0, 0, 'outdoor-map').setOrigin(0, 0).setDepth(0);
+
+    this.loadMapGrids();
+    this.buildStaticWalls();
+    this.buildRoofOccluders();
+    this.buildSawahAndProps();
+    this.buildWorldAnimations();
+    this.buildNpcsAndInteractables();
+    this.buildPlayer();
+    this.buildWorldUI();
+    this.setupCameraAndTint();
+    this.setupInput();
+    this.registerEventBus();
+
+    this.physics.add.collider(this.player, this.walls);
+
+    this.unsubscribeState = gameState.onChange(() => {
+      this.refreshSawahTexture();
+      this.refreshTimeTint();
+    });
+
+    this.refreshSawahTexture();
+    this.refreshTimeTint();
+    this.cameras.main.fadeIn(300, 12, 10, 8);
+
+    this.events.on(Phaser.Scenes.Events.RESUME, () => {
+      this.input.keyboard?.resetKeys();
+      gameState.setLocation('Nagari Minang');
+    if (this.scene.isActive('UIScene')) {
+      this.scene.bringToTop('UIScene');
+    }
+      this.refreshSawahTexture();
+      this.refreshTimeTint();
+    });
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.cleanupSipakMatch(false);
+      this.cleanupEventBus();
+      if (this.unsubscribeState) {
+        this.unsubscribeState();
+        this.unsubscribeState = null;
+      }
+    });
+  }
+
+  private loadMapGrids(): void {
+    const mapJson = this.cache.json.get('outdoor-collision') as TiledCollisionMap | undefined;
+    if (!mapJson) return;
+    this.collisionGrid = extractGrid(mapJson, 'collision');
+    this.losGrid = extractGrid(mapJson, 'los_occluder');
+    this.patrolWaypoints = extractWaypoints(mapJson, 'waypoint');
+    this.hidingNodes = extractWaypoints(mapJson, 'hiding');
+  }
+
+  private buildStaticWalls(): void {
+    this.walls = this.physics.add.staticGroup();
+    const rows = this.collisionGrid.length;
+    const cols = this.collisionGrid[0]?.length ?? 0;
+
+    // Merge contiguous blocked horizontal tile runs for lean static bodies
+    for (let ty = 0; ty < rows; ty++) {
+      let runStart = -1;
+      for (let tx = 0; tx <= cols; tx++) {
+        const blocked = tx < cols && this.collisionGrid[ty][tx] === 1;
+        if (blocked && runStart === -1) {
+          runStart = tx;
+        } else if (!blocked && runStart !== -1) {
+          const runLen = tx - runStart;
+          const x = runStart * TILE_SIZE;
+          const y = ty * TILE_SIZE;
+          const w = runLen * TILE_SIZE;
+          const h = TILE_SIZE;
+          const rect = this.add.rectangle(x + w / 2, y + h / 2, w, h, 0x000000, 0);
+          this.physics.add.existing(rect, true);
+          this.walls.add(rect);
+          runStart = -1;
+        }
+      }
+    }
+  }
+
+  private buildRoofOccluders(): void {
+    for (const spec of ROOF_PATCHES) {
+      if (this.textures.exists(spec.key)) {
+        this.add
+          .image(spec.x, spec.y, spec.key)
+          .setOrigin(0, 0)
+          .setDepth(spec.depth);
+      }
+    }
+  }
+
+  private buildSawahAndProps(): void {
+    const sr = LANDMARKS.sawahRect;
+    this.sawahSprite = this.add
+      .image(sr.x, sr.y, 'sawah-IDLE')
+      .setOrigin(0, 0)
+      .setDisplaySize(sr.w, sr.h)
+      .setDepth(5);
+
+    this.kalengSprite = this.add
+      .image(LANDMARKS.sipakTekongCenter.x, LANDMARKS.sipakTekongCenter.y, 'kaleng-stack')
+      .setOrigin(0.5, 1)
+      .setDepth(LANDMARKS.sipakTekongCenter.y);
+  }
+
+  private buildWorldAnimations(): void {
+    // 1. Bendera Merah Putih (plaza flagpole)
+    if (this.textures.exists('flag-indo') && this.anims.exists('anim-flag-indo')) {
+      this.add
+        .sprite(671, 359, 'flag-indo')
+        .setOrigin(0, 0)
+        .setDepth(474)
+        .play('anim-flag-indo');
+    }
+
+    // 2. Bendera Marawa Left & Right (Gapura)
+    if (this.textures.exists('marawa-left') && this.anims.exists('anim-marawa-left')) {
+      this.add
+        .sprite(801, 557, 'marawa-left')
+        .setOrigin(0.5, 1)
+        .setDepth(566)
+        .play('anim-marawa-left');
+    }
+    if (this.textures.exists('marawa-right') && this.anims.exists('anim-marawa-right')) {
+      this.add
+        .sprite(946, 557, 'marawa-right')
+        .setOrigin(0.5, 1)
+        .setDepth(566)
+        .play({ key: 'anim-marawa-right', startFrame: 3 });
+    }
+
+    // 3. Kincir Air (rotating wooden waterwheel + foam)
+    if (this.textures.exists('waterwheel') && this.anims.exists('anim-waterwheel')) {
+      this.waterwheelSprite = this.add
+        .sprite(121, 599, 'waterwheel')
+        .setOrigin(0.5, 0.5)
+        .setDepth(634)
+        .play('anim-waterwheel');
+    }
+
+    // 4. Waterfall cascade at sawah inlet
+    if (this.textures.exists('waterfall') && this.anims.exists('anim-waterfall')) {
+      this.add
+        .sprite(22, 610, 'waterfall')
+        .setOrigin(0, 0)
+        .setDepth(12)
+        .play('anim-waterfall');
+    }
+
+    // 5. River polyline cumulative lengths & flowing ripples
+    this.riverCumLens = [0];
+    let total = 0;
+    for (let i = 1; i < RIVER_WAYPOINTS.length; i++) {
+      const a = RIVER_WAYPOINTS[i - 1];
+      const b = RIVER_WAYPOINTS[i];
+      total += Math.hypot(b.x - a.x, b.y - a.y);
+      this.riverCumLens.push(total);
+    }
+    this.riverTotalLen = total;
+
+    if (this.textures.exists('fx-ripple') && this.riverTotalLen > 0) {
+      const rippleCount = 18;
+      for (let i = 0; i < rippleCount; i++) {
+        const sprite = this.add
+          .image(0, 0, 'fx-ripple')
+          .setOrigin(0.5, 0.5)
+          .setDepth(6)
+          .setAlpha(0.7);
+        this.riverRipples.push({
+          sprite,
+          dist: (i / rippleCount) * this.riverTotalLen,
+          speed: 24 + (i % 3) * 5,
+          phase: i * 1.1,
+          lateralOffset: ((i % 3) - 1) * 4,
+        });
+      }
+    }
+
+    // 6. Waterfall & waterwheel splash foam puffs
+    if (this.textures.exists('fx-splash')) {
+      const splashSources: Array<{ x: number; y: number; depth: number; spreadX: number }> = [
+        { x: 38, y: 654, depth: 13, spreadX: 16 },
+        { x: 44, y: 658, depth: 13, spreadX: 14 },
+        { x: 32, y: 656, depth: 13, spreadX: 12 },
+        { x: 112, y: 632, depth: 635, spreadX: 20 },
+        { x: 130, y: 634, depth: 635, spreadX: 20 },
+        { x: 121, y: 636, depth: 635, spreadX: 16 },
+      ];
+      splashSources.forEach((src, idx) => {
+        const sprite = this.add
+          .image(src.x, src.y, 'fx-splash')
+          .setOrigin(0.5, 0.5)
+          .setDepth(src.depth)
+          .setAlpha(0);
+        const lifeMs = 650 + (idx % 3) * 180;
+        this.splashPuffs.push({
+          sprite,
+          originX: src.x + (((idx % 3) - 1) * src.spreadX) * 0.5,
+          originY: src.y,
+          vx: ((idx % 2 === 0 ? 1 : -1) * (8 + (idx % 3) * 4)),
+          vy: -(10 + (idx % 3) * 4),
+          ageMs: (idx / splashSources.length) * lifeMs,
+          lifeMs,
+        });
+      });
+    }
+
+    // 7. Warm porch / lantern glow halos (visible in SORE & MALAM above ambientTint)
+    if (this.textures.exists('fx-lantern-glow')) {
+      LANTERN_POINTS.forEach((pt, idx) => {
+        const sprite = this.add
+          .image(pt.x, pt.y, 'fx-lantern-glow')
+          .setOrigin(0.5, 0.5)
+          .setDepth(9050)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setVisible(false)
+          .setAlpha(0);
+        this.lanternGlows.push({
+          sprite,
+          phase: idx * 1.37,
+          baseScale: 0.95 + (idx % 3) * 0.14,
+        });
+      });
+    }
+
+    // 8. Evening/night ambient fireflies
+    if (this.textures.exists('fx-firefly')) {
+      FIREFLY_ANCHORS.forEach((pt, idx) => {
+        const sprite = this.add
+          .image(pt.x, pt.y, 'fx-firefly')
+          .setOrigin(0.5, 0.5)
+          .setDepth(9060)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setVisible(false)
+          .setAlpha(0);
+        this.fireflies.push({
+          sprite,
+          homeX: pt.x,
+          homeY: pt.y,
+          radiusX: 16 + (idx % 4) * 8,
+          radiusY: 12 + (idx % 3) * 7,
+          speedX: 0.0007 + (idx % 5) * 0.00018,
+          speedY: 0.0009 + (idx % 4) * 0.00021,
+          phase: idx * 1.9,
+          blinkSpeed: 0.0022 + (idx % 3) * 0.0008,
+        });
+      });
+    }
+  }
+
+  private sampleRiverPoint(dist: number): { x: number; y: number; angle: number } {
+    const wrapped = ((dist % this.riverTotalLen) + this.riverTotalLen) % this.riverTotalLen;
+    for (let i = 1; i < this.riverCumLens.length; i++) {
+      if (wrapped <= this.riverCumLens[i] || i === this.riverCumLens.length - 1) {
+        const segStart = this.riverCumLens[i - 1];
+        const segLen = Math.max(0.001, this.riverCumLens[i] - segStart);
+        const t = Phaser.Math.Clamp((wrapped - segStart) / segLen, 0, 1);
+        const a = RIVER_WAYPOINTS[i - 1];
+        const b = RIVER_WAYPOINTS[i];
+        return {
+          x: a.x + (b.x - a.x) * t,
+          y: a.y + (b.y - a.y) * t,
+          angle: Math.atan2(b.y - a.y, b.x - a.x),
+        };
+      }
+    }
+    const p0 = RIVER_WAYPOINTS[0];
+    return { x: p0.x, y: p0.y, angle: 0 };
+  }
+
+  private isUnderRiverBridge(x: number, y: number): boolean {
+    // Bridge 1 (x:360..414, y:676..738)
+    if (x >= 352 && x <= 422 && y >= 672 && y <= 742) return true;
+    // Bridge 2 (x:506..568, y:774..832)
+    if (x >= 498 && x <= 576 && y >= 768 && y <= 838) return true;
+    // Bridge 3 (x:750..806, y:882..940)
+    if (x >= 742 && x <= 814 && y >= 876 && y <= 946) return true;
+    return false;
+  }
+
+  private updateAmbientEffects(time: number, delta: number): void {
+    const dtSec = delta / 1000;
+
+    // River ripples scrolling downstream
+    for (const r of this.riverRipples) {
+      r.dist = (r.dist + r.speed * dtSec) % this.riverTotalLen;
+      const sample = this.sampleRiverPoint(r.dist);
+      const perpAngle = sample.angle + Math.PI / 2;
+      const rx = sample.x + Math.cos(perpAngle) * r.lateralOffset;
+      const ry = sample.y + Math.sin(perpAngle) * r.lateralOffset;
+
+      if (this.isUnderRiverBridge(rx, ry)) {
+        r.sprite.setVisible(false);
+      } else {
+        r.sprite.setVisible(true);
+        r.sprite.setPosition(rx, ry);
+        r.sprite.setRotation(sample.angle);
+        const shimmer = 0.55 + 0.35 * Math.sin(time * 0.0045 + r.phase);
+        r.sprite.setAlpha(shimmer);
+        r.sprite.setScale(0.85 + 0.2 * Math.sin(time * 0.003 + r.phase));
+      }
+    }
+
+    // Waterfall & waterwheel foam splashes
+    for (const puff of this.splashPuffs) {
+      puff.ageMs += delta;
+      if (puff.ageMs >= puff.lifeMs) {
+        puff.ageMs %= puff.lifeMs;
+      }
+      const p = puff.ageMs / puff.lifeMs;
+      const px = puff.originX + puff.vx * p;
+      const py = puff.originY + puff.vy * p + 12 * p * p;
+      puff.sprite.setPosition(px, py);
+      puff.sprite.setAlpha(Math.sin(p * Math.PI) * 0.8);
+      puff.sprite.setScale(0.65 + p * 0.45);
+    }
+
+    // Lantern glow flicker (SORE & MALAM)
+    if (this.lanternBaseAlpha > 0) {
+      for (const l of this.lanternGlows) {
+        const flicker = Math.sin(time * 0.006 + l.phase) * 0.06 + Math.sin(time * 0.014 + l.phase * 2) * 0.03;
+        l.sprite.setVisible(true);
+        l.sprite.setAlpha(Phaser.Math.Clamp(this.lanternBaseAlpha + flicker, 0.05, 0.95));
+        l.sprite.setScale(l.baseScale + flicker * 0.35);
+      }
+    }
+
+    // Drifting fireflies (SORE & MALAM)
+    if (this.fireflyAlphaScale > 0) {
+      for (const ff of this.fireflies) {
+        const fx = ff.homeX + Math.sin(time * ff.speedX + ff.phase) * ff.radiusX;
+        const fy = ff.homeY + Math.cos(time * ff.speedY + ff.phase * 1.3) * ff.radiusY;
+        const blink = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(time * ff.blinkSpeed + ff.phase));
+        ff.sprite.setVisible(true);
+        ff.sprite.setPosition(fx, fy);
+        ff.sprite.setAlpha(blink * this.fireflyAlphaScale);
+      }
+    }
+  }
+
+  private createNpcSprite(
+    interactableId: string,
+    x: number,
+    y: number,
+    texture: string,
+    tag: string
+  ): NpcVisual {
+    const sprite = this.add.image(x, y, texture).setOrigin(0.5, 1).setDepth(y);
+    this.tweens.add({
+      targets: sprite,
+      y: y - 1.5,
+      duration: 1100 + Math.floor(Math.random() * 400),
+      yoyo: true,
+      repeat: -1,
+      ease: 'Sine.easeInOut',
+    });
+
+    const label = this.add
+      .text(Math.round(x), Math.round(y - 46), tag, {
+        fontFamily: 'monospace',
+        fontSize: '7px',
+        color: '#fff6da',
+        stroke: '#1e110a',
+        strokeThickness: 3,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(7400)
+      .setVisible(false);
+
+    const visual: NpcVisual = { interactableId, sprite, label, x, y };
+    this.npcVisuals.push(visual);
+    return visual;
+  }
+
+  private buildNpcsAndInteractables(): void {
+    // NPC visuals bound cleanly to their interactable IDs
+    this.createNpcSprite('npc_tari', LANDMARKS.npcTari.x, LANDMARKS.npcTari.y, 'npc-tari', 'Pelatih Tari');
+    const sipakNpc = this.createNpcSprite(
+      'npc_sipak',
+      LANDMARKS.npcSipak.x,
+      LANDMARKS.npcSipak.y,
+      'npc-sipak',
+      'Sipak Tekong'
+    );
+    this.npcSipakSprite = sipakNpc.sprite;
+    this.npcSipakLabel = sipakNpc.label;
+    this.createNpcSprite('npc_pacu', LANDMARKS.npcPacu.x, LANDMARKS.npcPacu.y, 'npc-pacu', 'Pacu Kabau');
+    this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'npc-landik', 'Malandik');
+    this.createNpcSprite('npc_silek', LANDMARKS.npcSilek.x, LANDMARKS.npcSilek.y, 'npc-silek', 'Tuo Silek');
+    this.createNpcSprite('lapau', LANDMARKS.npcLapau.x, LANDMARKS.npcLapau.y, 'npc-lapau', 'Uni Lapau');
+
+    // 1. Portal: Rumah Gadang
+    this.interactables.push({
+      id: 'portal_rumah_gadang',
+      x: LANDMARKS.rumahGadangDoor.x,
+      y: LANDMARKS.rumahGadangDoor.y,
+      radius: 38,
+      disabledDuringSipak: true,
+      getLabel: () => 'Masuk Rumah Gadang',
+      onInteract: () => this.enterInterior('RumahGadangScene'),
+    });
+
+    // 2. Portal: Surau
+    this.interactables.push({
+      id: 'portal_surau',
+      x: LANDMARKS.surauDoor.x,
+      y: LANDMARKS.surauDoor.y,
+      radius: 38,
+      disabledDuringSipak: true,
+      getLabel: () => 'Masuk Surau',
+      onInteract: () => this.enterInterior('SurauScene'),
+    });
+
+    // 3. Petak Sawah (Nanam Padi)
+    this.interactables.push({
+      id: 'sawah',
+      x: LANDMARKS.sawahInteract.x,
+      y: LANDMARKS.sawahInteract.y,
+      radius: 56,
+      disabledDuringSipak: true,
+      getLabel: () => {
+        switch (gameState.paddyState) {
+          case 'IDLE':
+            return 'Sawah: Cangkul [Slot 1]';
+          case 'PLOWED':
+            return 'Sawah: Tanam Bibit [Slot 2]';
+          case 'PLANTED':
+            return 'Sawah: Perlu Air (Kincir Air)';
+          case 'WATERED':
+            return 'Sawah Terairi (Tidur/[P])';
+          case 'GROWING':
+            return `Padi Tumbuh Hr ${gameState.paddyGrowthDay}/3`;
+          case 'READY_TO_HARVEST':
+            return 'Panen Padi: Sabit [Slot 3]';
+        }
+      },
+      onInteract: () => this.interactSawah(),
+    });
+
+    // 4. Kincir Air (Hold E/Space/Click 1.5s when PLANTED)
+    this.interactables.push({
+      id: 'kincir_air',
+      x: LANDMARKS.kincirAirInteract.x,
+      y: LANDMARKS.kincirAirInteract.y,
+      radius: 48,
+      disabledDuringSipak: true,
+      getLabel: () =>
+        gameState.paddyState === 'PLANTED'
+          ? 'Tahan [E] Buka Kincir Air'
+          : 'Kincir Air Sawah',
+      onInteract: () => {
+        if (gameState.paddyState !== 'PLANTED') {
+          const msg =
+            gameState.paddyState === 'IDLE' || gameState.paddyState === 'PLOWED'
+              ? 'Cangkul & tanam bibit di sawah dulu sebelum membuka Kincir Air!'
+              : 'Sawah sudah dialiri air!';
+          this.game.events.emit('ui:toast', msg, '#ffcc80');
+        }
+      },
+    });
+
+    // 5. Rangkiang (Setor Gabah)
+    this.interactables.push({
+      id: 'rangkiang',
+      x: LANDMARKS.rangkiangInteract.x,
+      y: LANDMARKS.rangkiangInteract.y,
+      radius: 50,
+      disabledDuringSipak: true,
+      getLabel: () =>
+        gameState.inventory.gabah > 0
+          ? 'Setor Gabah ke Rangkiang (+Rp 2.500)'
+          : 'Rangkiang (Lumbung Padi)',
+      onInteract: () => this.interactRangkiang(),
+    });
+
+    // 6. Lapau (Buy Makanan Lapau Rp 500)
+    this.interactables.push({
+      id: 'lapau',
+      x: LANDMARKS.lapauInteract.x,
+      y: LANDMARKS.lapauInteract.y,
+      radius: 48,
+      disabledDuringSipak: true,
+      getLabel: () => 'Lapau Minang (Beli Makanan)',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Uni Lapau',
+          text: 'Singgah makan, Nak! Beli Makanan Lapau (Nasi Kapau hangat, +35 Stamina) seharga Rp 500?',
+          confirmLabel: 'Beli Rp 500',
+          onConfirm: () => {
+            if (gameState.spendMoney(500)) {
+              gameState.addMakanan(1);
+              audioEngine.sfxCoin();
+              this.game.events.emit(
+                'ui:toast',
+                'Membeli 1 Makanan Lapau! Pilih Slot [5] lalu tekan [E] untuk makan.',
+                '#a5d6a7'
+              );
+            } else {
+              this.game.events.emit('ui:toast', 'Uang tidak cukup (butuh Rp 500)!', '#ef9a9a');
+            }
+          },
+        });
+      },
+    });
+
+    // 7. Sipak Tekong (Center plaza cans + NPC)
+    this.interactables.push({
+      id: 'npc_sipak',
+      x: (LANDMARKS.sipakTekongCenter.x + LANDMARKS.npcSipak.x) / 2,
+      y: LANDMARKS.sipakTekongCenter.y,
+      radius: 56,
+      disabledDuringSipak: true,
+      getLabel: () => 'Main Sipak Tekong (AI)',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Kawan Sipak Tekong',
+          text: 'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
+          confirmLabel: 'Main!',
+          onConfirm: () => this.launchMiniGame('SipakTekongThrowScene'),
+        });
+      },
+    });
+
+    // 8. Tari Gelombang
+    this.interactables.push({
+      id: 'npc_tari',
+      x: LANDMARKS.npcTari.x,
+      y: LANDMARKS.npcTari.y,
+      radius: 46,
+      disabledDuringSipak: true,
+      getLabel: () => 'Latihan Tari Gelombang',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Pelatih Tari Gelombang',
+          text: 'Siap tampil di halaman Rumah Gadang? Ikuti irama Talempong & Gandang dengan tombol panah / W A S D!',
+          confirmLabel: 'Menari!',
+          onConfirm: () => this.launchMiniGame('TariGelombangScene'),
+        });
+      },
+    });
+
+    // 9. Pacu Kabau
+    this.interactables.push({
+      id: 'npc_pacu',
+      x: LANDMARKS.npcPacu.x,
+      y: LANDMARKS.npcPacu.y,
+      radius: 46,
+      disabledDuringSipak: true,
+      getLabel: () => 'Lomba Pacu Kabau',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Panitia Pacu Kabau',
+          text: 'Ayo pacu sepasang kerbaumu di lintasan lumpur sawah! Spam Klik Kiri atau [Spasi] secepat mungkin!',
+          confirmLabel: 'Balap!',
+          onConfirm: () => this.launchMiniGame('PacuKabauScene'),
+        });
+      },
+    });
+
+    // 10. Malandik (Layang-Layang)
+    this.interactables.push({
+      id: 'npc_landik',
+      x: LANDMARKS.npcLandik.x,
+      y: LANDMARKS.npcLandik.y,
+      radius: 46,
+      disabledDuringSipak: true,
+      getLabel: () => 'Lomba Layangan (Malandik)',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Jawara Layangan',
+          text: 'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
+          confirmLabel: 'Adu Layangan!',
+          onConfirm: () => this.launchMiniGame('LandikScene'),
+        });
+      },
+    });
+
+    // 11. Latihan Silek
+    this.interactables.push({
+      id: 'npc_silek',
+      x: LANDMARKS.npcSilek.x,
+      y: LANDMARKS.npcSilek.y,
+      radius: 46,
+      disabledDuringSipak: true,
+      getLabel: () => 'Latihan Silek Minang',
+      onInteract: () => {
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:dialog', {
+          speaker: 'Tuo Silek',
+          text: 'Perhatikan jurus kuda-kuda dan tangkisanku di halaman Surau, lalu ulangi urutannya selama 3 ronde!',
+          confirmLabel: 'Berlatih!',
+          onConfirm: () => this.launchMiniGame('SilekScene'),
+        });
+      },
+    });
+  }
+
+  private buildPlayer(): void {
+    this.player = this.physics.add.sprite(this.spawnPos.x, this.spawnPos.y, 'rizal', 0);
+    this.player.setOrigin(0.5, 1);
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setSize(14, 10);
+    body.setOffset(9, 36);
+    this.player.setCollideWorldBounds(true);
+    this.player.setDepth(this.player.y);
+    this.player.anims.play('rizal-idle-down', true);
+  }
+
+  private buildWorldUI(): void {
+    this.promptBox = this.add.container(0, 0).setDepth(7500).setVisible(false);
+    this.promptBg = this.add
+      .rectangle(0, 0, 120, 18, 0x1a0e08, 0.94)
+      .setStrokeStyle(1, 0xffd84d);
+    this.promptText = this.add
+      .text(0, 0, '[E]', {
+        fontFamily: 'monospace',
+        fontSize: '8px',
+        color: '#ffe599',
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5);
+    this.promptBox.add([this.promptBg, this.promptText]);
+
+    // Kincir Air progress bar
+    this.kincirBarContainer = this.add
+      .container(LANDMARKS.kincirAirInteract.x, LANDMARKS.kincirAirInteract.y - 34)
+      .setDepth(7600)
+      .setVisible(false);
+    const kBg = this.add
+      .rectangle(0, 0, 68, 10, 0x160c08, 0.94)
+      .setStrokeStyle(1, 0x64b5f6);
+    this.kincirBarFill = this.add.rectangle(-32, 0, 0, 6, 0x29b6f6).setOrigin(0, 0.5);
+    const kTxt = this.add
+      .text(0, -10, 'Membuka Kincir Air...', {
+        fontFamily: 'monospace',
+        fontSize: '7px',
+        color: '#b3e5fc',
+        backgroundColor: '#101b24c8',
+        padding: { x: 3, y: 1 },
+      })
+      .setOrigin(0.5);
+    this.kincirBarContainer.add([kBg, this.kincirBarFill, kTxt]);
+
+    // AI Debug Sensor Graphics
+    this.debugGraphics = this.add.graphics().setDepth(8500);
+  }
+
+  private setupCameraAndTint(): void {
+    const cam = this.cameras.main;
+    cam.setBounds(0, 0, WORLD_SIZE, WORLD_SIZE);
+    cam.startFollow(this.player, true, 0.14, 0.14);
+    cam.roundPixels = true;
+
+    this.ambientTint = this.add
+      .rectangle(0, 0, 640, 360, 0x000000, 0)
+      .setOrigin(0, 0)
+      .setScrollFactor(0)
+      .setDepth(9000);
+  }
+
+  private setupInput(): void {
+    const kb = this.input.keyboard;
+    if (!kb) return;
+    this.cursors = kb.createCursorKeys();
+    this.keyW = kb.addKey(Phaser.Input.Keyboard.KeyCodes.W);
+    this.keyA = kb.addKey(Phaser.Input.Keyboard.KeyCodes.A);
+    this.keyS = kb.addKey(Phaser.Input.Keyboard.KeyCodes.S);
+    this.keyD = kb.addKey(Phaser.Input.Keyboard.KeyCodes.D);
+    this.keyShift = kb.addKey(Phaser.Input.Keyboard.KeyCodes.SHIFT);
+    this.keyE = kb.addKey(Phaser.Input.Keyboard.KeyCodes.E);
+    this.keySpace = kb.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.keyF2 = kb.addKey(Phaser.Input.Keyboard.KeyCodes.F2);
+
+    this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      this.ensureAudioStarted();
+      if (pointer.leftButtonDown() && !this.isInputBlocked()) {
+        this.tryInteractOrUseItem();
+      }
+    });
+  }
+
+  private ensureAudioStarted(): void {
+    if (this.audioStarted) return;
+    this.audioStarted = true;
+    audioEngine.unlock();
+    audioEngine.startBgm();
+  }
+
+  private handleSipakThrowResult = (payload: { playerRole: SipakRole }): void => {
+    this.startSipakPhase2(payload.playerRole);
+  };
+
+  private handleMinigameDone = (payload: {
+    game: ActivityId;
+    won: boolean;
+    summary: string;
+  }): void => {
+    this.refreshSawahTexture();
+    this.refreshTimeTint();
+    this.game.events.emit(
+      'ui:toast',
+      payload.summary,
+      payload.won ? '#a5d6a7' : '#ffcc80'
+    );
+  };
+
+  private handleDebugPaddy = (): void => {
+    this.refreshSawahTexture();
+  };
+
+  private registerEventBus(): void {
+    const bus = this.game.events;
+    bus.on('outdoor:sipak-throw-result', this.handleSipakThrowResult);
+    bus.on('outdoor:minigame-done', this.handleMinigameDone);
+    bus.on('outdoor:debug-paddy', this.handleDebugPaddy);
+  }
+
+  private cleanupEventBus(): void {
+    const bus = this.game.events;
+    bus.off('outdoor:sipak-throw-result', this.handleSipakThrowResult);
+    bus.off('outdoor:minigame-done', this.handleMinigameDone);
+    bus.off('outdoor:debug-paddy', this.handleDebugPaddy);
+  }
+
+  private refreshSawahTexture(): void {
+    if (!this.sawahSprite) return;
+    const st = gameState.paddyState;
+    let key = 'sawah-IDLE';
+    if (st === 'PLOWED') key = 'sawah-PLOWED';
+    else if (st === 'PLANTED') key = 'sawah-PLANTED';
+    else if (st === 'WATERED') key = 'sawah-WATERED';
+    else if (st === 'GROWING') {
+      key = gameState.paddyGrowthDay <= 1 ? 'sawah-GROWING-1' : 'sawah-GROWING-2';
+    } else if (st === 'READY_TO_HARVEST') {
+      key = 'sawah-READY_TO_HARVEST';
+    }
+    if (this.textures.exists(key)) {
+      this.sawahSprite.setTexture(key);
+    }
+  }
+
+  private refreshTimeTint(): void {
+    if (!this.ambientTint) return;
+    const tod: TimeOfDay = gameState.timeOfDay;
+    if (tod === 'PAGI') {
+      this.ambientTint.setFillStyle(0xfff4d0, 0.04);
+      this.lanternBaseAlpha = 0;
+      this.fireflyAlphaScale = 0;
+    } else if (tod === 'SIANG') {
+      this.ambientTint.setFillStyle(0xffffff, 0);
+      this.lanternBaseAlpha = 0;
+      this.fireflyAlphaScale = 0;
+    } else if (tod === 'SORE') {
+      this.ambientTint.setFillStyle(0xff8c38, 0.16);
+      this.lanternBaseAlpha = 0.36;
+      this.fireflyAlphaScale = 0.55;
+    } else {
+      this.ambientTint.setFillStyle(0x141b44, 0.36);
+      this.lanternBaseAlpha = 0.76;
+      this.fireflyAlphaScale = 0.95;
+    }
+
+    if (this.lanternBaseAlpha === 0) {
+      for (const l of this.lanternGlows) {
+        l.sprite.setVisible(false);
+      }
+    }
+    if (this.fireflyAlphaScale === 0) {
+      for (const ff of this.fireflies) {
+        ff.sprite.setVisible(false);
+      }
+    }
+  }
+
+  private isInputBlocked(): boolean {
+    return this.transitioning || Boolean(this.registry.get('uiModalOpen'));
+  }
+
+  update(time: number, delta: number): void {
+    this.updateAmbientEffects(time, delta);
+
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+
+    if (Phaser.Input.Keyboard.JustDown(this.keyF2)) {
+      this.sipakDebugOn = !this.sipakDebugOn;
+      this.game.events.emit(
+        'ui:toast',
+        `Debug Sensor AI [F2]: ${this.sipakDebugOn ? 'AKTIF' : 'NONAKTIF'}`,
+        '#80deea'
+      );
+      if (!this.sipakDebugOn) {
+        this.debugGraphics.clear();
+        if (this.sipak) {
+          this.sipak.aiStateLabel.setVisible(false);
+        }
+      }
+    }
+
+    if (this.isInputBlocked()) {
+      body.setVelocity(0, 0);
+      this.player.anims.play(`rizal-idle-${this.facing}`, true);
+      this.promptBox.setVisible(false);
+      this.kincirBarContainer.setVisible(false);
+      return;
+    }
+
+    // Player movement (frozen if Seeker during Sipak Tekong countdown)
+    const frozenForSipak =
+      this.sipak !== null &&
+      this.sipak.active &&
+      this.sipak.phase === 'COUNTDOWN' &&
+      this.sipak.playerRole === 'SEEKER';
+
+    let vx = 0;
+    let vy = 0;
+    if (!frozenForSipak) {
+      if (this.cursors.left.isDown || this.keyA.isDown) vx -= 1;
+      if (this.cursors.right.isDown || this.keyD.isDown) vx += 1;
+      if (this.cursors.up.isDown || this.keyW.isDown) vy -= 1;
+      if (this.cursors.down.isDown || this.keyS.isDown) vy += 1;
+    }
+
+    const moving = vx !== 0 || vy !== 0;
+    if (moving) {
+      this.ensureAudioStarted();
+    }
+    const sprinting = moving && this.keyShift.isDown && gameState.stamina > 2;
+    const speed = sprinting ? SPRINT_SPEED : WALK_SPEED;
+
+    if (moving) {
+      const len = Math.hypot(vx, vy);
+      body.setVelocity((vx / len) * speed, (vy / len) * speed);
+      if (Math.abs(vx) > Math.abs(vy)) {
+        this.facing = vx < 0 ? 'left' : 'right';
+      } else {
+        this.facing = vy < 0 ? 'up' : 'down';
+      }
+      this.player.anims.play(`rizal-walk-${this.facing}`, true);
+      if (sprinting) {
+        gameState.consumeStamina((delta / 1000) * 12);
+      }
+    } else {
+      body.setVelocity(0, 0);
+      this.player.anims.play(`rizal-idle-${this.facing}`, true);
+    }
+
+    this.player.setDepth(this.player.y);
+
+    // Update Sipak Tekong Phase 2 if active
+    if (this.sipak && this.sipak.active) {
+      this.updateSipakMatch(time, delta, sprinting);
+      return;
+    }
+
+    // Nearest interactable
+    this.updateNearestInteractable();
+
+    // Handle hold-to-open Kincir Air when standing near waterwheel & sawah is PLANTED
+    this.updateKincirAirHold(delta);
+
+    if (Phaser.Input.Keyboard.JustDown(this.keyE) || Phaser.Input.Keyboard.JustDown(this.keySpace)) {
+      this.ensureAudioStarted();
+      this.tryInteractOrUseItem();
+    }
+  }
+
+  private updateNearestInteractable(): void {
+    let best: InteractableDef | null = null;
+    let bestDist = Infinity;
+
+    for (const item of this.interactables) {
+      if (this.sipak?.active && item.disabledDuringSipak) continue;
+      const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, item.x, item.y);
+      if (d <= item.radius && d < bestDist) {
+        best = item;
+        bestDist = d;
+      }
+    }
+
+    this.nearestInteractable = best;
+    if (best) {
+      this.promptText.setText(`[E] ${best.getLabel()}`);
+      this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
+      const isNpc = best.id.startsWith('npc_') || best.id === 'lapau';
+      const yOffset = best.promptYOffset ?? (isNpc ? 56 : 44);
+      const px = Math.round(Phaser.Math.Clamp(best.x, 76, WORLD_SIZE - 76));
+      const py = Math.round(Math.max(24, best.y - yOffset));
+      this.promptBox.setPosition(px, py);
+      this.promptBox.setVisible(true);
+    } else {
+      this.promptBox.setVisible(false);
+    }
+
+    // Show clean NPC name tags only when nearby & not already showing promptBox for that NPC
+    for (const npc of this.npcVisuals) {
+      if (!npc.sprite.visible || this.sipak?.active) {
+        npc.label.setVisible(false);
+        continue;
+      }
+      const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
+      const suppressedByPrompt = best?.id === npc.interactableId;
+      npc.label.setVisible(dist <= 135 && !suppressedByPrompt);
+    }
+  }
+
+  private updateKincirAirHold(delta: number): void {
+    const nearKincir = this.nearestInteractable?.id === 'kincir_air';
+    const canWater = nearKincir && gameState.paddyState === 'PLANTED';
+    const holding =
+      canWater &&
+      (this.keyE.isDown ||
+        this.keySpace.isDown ||
+        this.input.activePointer.leftButtonDown());
+
+    if (holding) {
+      if (this.waterwheelSprite) {
+        this.waterwheelSprite.anims.timeScale = 2.0;
+      }
+      this.kincirHoldMs += delta;
+      this.kincirWaterTick += delta;
+      if (this.kincirWaterTick >= 420) {
+        this.kincirWaterTick = 0;
+        audioEngine.sfxWater();
+        this.spawnKincirSplashBurst();
+      }
+      const pct = Phaser.Math.Clamp(this.kincirHoldMs / KINCIR_HOLD_MS, 0, 1);
+      this.kincirBarContainer.setVisible(true);
+      this.kincirBarFill.width = Math.round(64 * pct);
+
+      if (this.kincirHoldMs >= KINCIR_HOLD_MS) {
+        this.kincirHoldMs = 0;
+        this.kincirBarContainer.setVisible(false);
+        gameState.consumeStamina(6);
+        gameState.setPaddyState('WATERED');
+        audioEngine.sfxWater();
+        this.spawnKincirSplashBurst();
+        this.game.events.emit(
+          'ui:toast',
+          'Kincir Air terbuka! Sawah terairi. Tidur di Surau atau tekan [P] agar padi tumbuh!',
+          '#81d4fa'
+        );
+      }
+    } else {
+      if (this.waterwheelSprite) {
+        this.waterwheelSprite.anims.timeScale = gameState.paddyState === 'WATERED' ? 1.25 : 1.0;
+      }
+      if (this.kincirHoldMs > 0) {
+        this.kincirHoldMs = Math.max(0, this.kincirHoldMs - delta * 2);
+      }
+      this.kincirBarContainer.setVisible(false);
+    }
+  }
+
+  private spawnKincirSplashBurst(): void {
+    if (!this.textures.exists('fx-splash')) return;
+    for (let i = 0; i < 4; i++) {
+      const sx = 121 + Phaser.Math.Between(-24, 24);
+      const sy = 630 + Phaser.Math.Between(-4, 6);
+      const drop = this.add
+        .image(sx, sy, 'fx-splash')
+        .setDepth(636)
+        .setScale(0.9)
+        .setAlpha(0.95);
+      this.tweens.add({
+        targets: drop,
+        x: sx + Phaser.Math.Between(-16, 16),
+        y: sy - Phaser.Math.Between(12, 24),
+        alpha: 0,
+        scale: 1.3,
+        duration: 420,
+        ease: 'Cubic.easeOut',
+        onComplete: () => drop.destroy(),
+      });
+    }
+  }
+
+  private tryInteractOrUseItem(): void {
+    if (this.sipak?.active) {
+      this.tryPlayerSipakTag();
+      return;
+    }
+
+    // Active hotbar Slot 5 (Makanan Lapau) & Slot 6 (Buku Budaya) if not interacting with an object
+    if (this.nearestInteractable) {
+      this.nearestInteractable.onInteract();
+      return;
+    }
+
+    const slot = gameState.hotbarSlot;
+    if (slot === 4) {
+      if (gameState.inventory.makananLapau <= 0) {
+        this.game.events.emit(
+          'ui:toast',
+          'Makanan Lapau kosong! Beli dulu di Lapau (tenggara kampung).',
+          '#ffcc80'
+        );
+      } else if (gameState.stamina >= 100) {
+        this.game.events.emit('ui:toast', 'Stamina sudah penuh (100)!', '#a5d6a7');
+      } else {
+        gameState.consumeMakanan(1);
+        gameState.restoreStamina(35);
+        audioEngine.sfxInteract();
+        this.game.events.emit('ui:toast', 'Makan Makanan Lapau: +35 Stamina!', '#a5d6a7');
+      }
+    } else if (slot === 5) {
+      audioEngine.sfxInteract();
+      this.game.events.emit('ui:toggle-encyclopedia');
+    }
+  }
+
+  private interactSawah(): void {
+    const st = gameState.paddyState;
+    const slot = gameState.hotbarSlot;
+
+    if (st === 'IDLE') {
+      if (slot !== 0) {
+        this.game.events.emit(
+          'ui:toast',
+          'Pilih Slot [1] Cangkul untuk menggemburkan tanah sawah!',
+          '#ffcc80'
+        );
+        return;
+      }
+      if (gameState.stamina < 5) {
+        this.game.events.emit('ui:toast', 'Stamina habis! Makan atau tidur di Surau.', '#ef9a9a');
+        return;
+      }
+      gameState.consumeStamina(8);
+      gameState.setPaddyState('PLOWED');
+      audioEngine.sfxHoe();
+      this.game.events.emit(
+        'ui:toast',
+        'Tanah sawah digemburkan! Selanjutnya gunakan Slot [2] Bibit Padi.',
+        '#ffe082'
+      );
+      return;
+    }
+
+    if (st === 'PLOWED') {
+      if (slot !== 1) {
+        this.game.events.emit(
+          'ui:toast',
+          'Pilih Slot [2] Bibit Padi untuk menanam di sawah!',
+          '#ffcc80'
+        );
+        return;
+      }
+      gameState.consumeStamina(8);
+      gameState.setPaddyState('PLANTED');
+      audioEngine.sfxInteract();
+      this.game.events.emit(
+        'ui:toast',
+        'Bibit ditanam! Pergi ke Kincir Air di utara sawah & tahan [E] 1.5 detik.',
+        '#a5d6a7'
+      );
+      return;
+    }
+
+    if (st === 'PLANTED') {
+      this.game.events.emit(
+        'ui:toast',
+        'Sawah butuh air! Tahan [E] di Kincir Air sebelah utara sawah.',
+        '#81d4fa'
+      );
+      return;
+    }
+
+    if (st === 'WATERED' || st === 'GROWING') {
+      this.game.events.emit(
+        'ui:toast',
+        `Padi sedang tumbuh (Hari ${gameState.paddyGrowthDay}/3). Tidur di Surau atau tekan [P] untuk percepat!`,
+        '#c5e1a5'
+      );
+      return;
+    }
+
+    if (st === 'READY_TO_HARVEST') {
+      if (slot !== 2) {
+        this.game.events.emit(
+          'ui:toast',
+          'Padi sudah menguning! Pilih Slot [3] Sabit untuk memanen.',
+          '#ffe082'
+        );
+        return;
+      }
+      gameState.consumeStamina(10);
+      gameState.addGabah(1);
+      gameState.setPaddyState('IDLE');
+      audioEngine.sfxHarvest();
+      this.game.events.emit(
+        'ui:toast',
+        'Panen berhasil! +1 Gabah Padi. Bawa ke Rangkiang di timur laut!',
+        '#ffe082'
+      );
+    }
+  }
+
+  private interactRangkiang(): void {
+    if (gameState.inventory.gabah <= 0) {
+      this.game.events.emit(
+        'ui:toast',
+        'Rangkiang penyimpanan padi. Panen Gabah di sawah dulu untuk disetor!',
+        '#ffcc80'
+      );
+      return;
+    }
+    gameState.consumeGabah(1);
+    gameState.addMoney(2500);
+    gameState.markActivityDone('nanam_padi');
+    gameState.advanceTimeOfDay();
+    audioEngine.sfxCoin();
+    this.game.events.emit(
+      'ui:toast',
+      'Gabah disetor ke Rangkiang! +Rp 2.500 (Aktivitas Nanam Padi selesai!)',
+      '#a5d6a7'
+    );
+  }
+
+  private enterInterior(sceneKey: 'RumahGadangScene' | 'SurauScene'): void {
+    if (this.transitioning) return;
+    this.transitioning = true;
+    audioEngine.sfxInteract();
+    this.cameras.main.fadeOut(300, 12, 10, 8);
+    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+      this.scene.start(sceneKey);
+    });
+  }
+
+  private launchMiniGame(sceneKey: string): void {
+    if (this.transitioning) return;
+    this.input.keyboard?.resetKeys();
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setVelocity(0, 0);
+    this.promptBox.setVisible(false);
+    this.scene.pause();
+    this.scene.launch(sceneKey);
+  }
+
+  // =========================================================================
+  // SIPAK TEKONG PHASE 2 (LIVE HIDE & CHASE WITH NON-CHEATING AI)
+  // =========================================================================
+
+  private startSipakPhase2(playerRole: SipakRole): void {
+    this.cleanupSipakMatch(false);
+    this.game.events.emit('ui:set-hud-visible', true);
+
+    const aiRole: SipakRole = playerRole === 'SEEKER' ? 'HIDER' : 'SEEKER';
+    const center = LANDMARKS.sipakTekongCenter;
+    const sidePos: Point = { x: LANDMARKS.npcSipak.x, y: LANDMARKS.npcSipak.y };
+
+    const playerStart = playerRole === 'SEEKER' ? center : sidePos;
+    const aiStart = aiRole === 'SEEKER' ? center : sidePos;
+
+    this.player.setPosition(playerStart.x, playerStart.y);
+    (this.player.body as Phaser.Physics.Arcade.Body).setVelocity(0, 0);
+
+    this.npcSipakSprite.setVisible(false);
+    this.npcSipakLabel?.setVisible(false);
+    for (const npc of this.npcVisuals) {
+      npc.label.setVisible(false);
+    }
+    this.kalengSprite.setTexture(
+      this.textures.exists('kaleng-fallen') ? 'kaleng-fallen' : 'kaleng-stack'
+    );
+
+    const aiSprite = this.physics.add.sprite(aiStart.x, aiStart.y, 'npc-sipak');
+    aiSprite.setOrigin(0.5, 1);
+    const aiBody = aiSprite.body as Phaser.Physics.Arcade.Body;
+    aiBody.setSize(14, 10);
+    aiBody.setOffset(9, 36);
+    aiSprite.setCollideWorldBounds(true);
+    aiSprite.setDepth(aiSprite.y);
+    this.physics.add.collider(aiSprite, this.walls);
+
+    const aiBubbleText = this.add
+      .text(aiStart.x, aiStart.y - 52, '', {
+        fontFamily: 'monospace',
+        fontSize: '14px',
+        color: '#ffeb3b',
+        stroke: '#1a0a06',
+        strokeThickness: 3,
+        fontStyle: 'bold',
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(8600)
+      .setVisible(false);
+
+    const aiStateLabel = this.add
+      .text(aiStart.x, aiStart.y + 10, '', {
+        fontFamily: 'monospace',
+        fontSize: '7px',
+        color: '#80deea',
+        backgroundColor: '#0e1821d8',
+        padding: { x: 3, y: 1 },
+      })
+      .setOrigin(0.5, 0)
+      .setDepth(8600)
+      .setVisible(this.sipakDebugOn);
+
+    const ai = new SipakTekongAI(
+      aiRole,
+      aiStart,
+      this.collisionGrid,
+      this.losGrid,
+      this.patrolWaypoints,
+      this.hidingNodes,
+      TILE_SIZE
+    );
+
+    this.sipak = {
+      active: true,
+      playerRole,
+      phase: 'COUNTDOWN',
+      countdownSec: SIPAK_COUNTDOWN_SEC,
+      timeLeftSec: SIPAK_DURATION_SEC,
+      score: 0,
+      ai,
+      aiSprite,
+      aiBubbleText,
+      aiStateLabel,
+      lastAiState: ai.getState(),
+      aiTagAccumMs: 0,
+      lastResult: null,
+    };
+
+    this.game.events.emit(
+      'ui:toast',
+      playerRole === 'HIDER'
+        ? 'KAMU PENGUMPET! Lari & sembunyi sebelum 8 detik habis! [F2] Sensor AI'
+        : 'KAMU PENCARI! Tunggu 8 detik, lalu kejar & tekan [E] untuk tag! [F2] Sensor AI',
+      '#ffd84d'
+    );
+  }
+
+  private updateSipakMatch(time: number, delta: number, playerSprinting: boolean): void {
+    const match = this.sipak;
+    if (!match || !match.active) return;
+
+    const dtSec = delta / 1000;
+    const aiBody = match.aiSprite.body as Phaser.Physics.Arcade.Body;
+    match.ai.setPosition(match.aiSprite.x, match.aiSprite.y);
+
+    if (match.phase === 'COUNTDOWN') {
+      match.countdownSec -= dtSec;
+
+      if (match.playerRole === 'SEEKER') {
+        // Player is frozen at center while AI Hider runs to hide!
+        const res = match.ai.update({
+          targetPos: { x: this.player.x, y: this.player.y },
+          targetSprinting: false,
+          deltaMs: delta,
+          nowMs: time,
+        });
+        match.lastResult = res;
+        aiBody.setVelocity(res.vx, res.vy);
+        if (Math.abs(res.vx) > 4) {
+          match.aiSprite.setFlipX(res.vx < 0);
+        }
+      } else {
+        // AI Seeker is frozen at center counting down while Player hides
+        aiBody.setVelocity(0, 0);
+      }
+
+      match.aiSprite.setDepth(match.aiSprite.y);
+      this.syncSipakDebugAndBubbles(match);
+
+      if (match.countdownSec <= 0) {
+        match.phase = 'ACTIVE';
+        audioEngine.sfxAlert();
+        this.game.events.emit(
+          'ui:toast',
+          match.playerRole === 'HIDER'
+            ? 'WAKTU HABIS! Pencari mulai mencari—bertahan 60 detik!'
+            : 'MULAI MENCARI! Temukan Pengumpet & tekan [E] saat dekat (<=28px)!',
+          '#ffe082'
+        );
+      }
+
+      this.game.events.emit('ui:sipak-hud', {
+        active: true,
+        role: match.playerRole,
+        phase: 'COUNTDOWN',
+        countdown: Math.max(0, match.countdownSec),
+        aiState: match.ai.getState(),
+        debugOn: this.sipakDebugOn,
+      });
+      this.promptBox.setVisible(false);
+      return;
+    }
+
+    // ACTIVE PHASE
+    match.timeLeftSec -= dtSec;
+
+    const res = match.ai.update({
+      targetPos: { x: this.player.x, y: this.player.y },
+      targetSprinting: playerSprinting,
+      deltaMs: delta,
+      nowMs: time,
+    });
+    match.lastResult = res;
+
+    // Sound cues on AI state transitions
+    if (res.state !== match.lastAiState) {
+      if (res.state === 'CHASE' || res.state === 'FLEE') {
+        audioEngine.sfxAlert();
+      } else if (res.state === 'INVESTIGATE') {
+        audioEngine.sfxInvestigate();
+      }
+      match.lastAiState = res.state;
+    }
+
+    aiBody.setVelocity(res.vx, res.vy);
+    if (Math.abs(res.vx) > 4) {
+      match.aiSprite.setFlipX(res.vx < 0);
+    }
+    match.aiSprite.setDepth(match.aiSprite.y);
+
+    // Distance & Tag logic (<= 28px)
+    const dist = Phaser.Math.Distance.Between(
+      this.player.x,
+      this.player.y,
+      match.aiSprite.x,
+      match.aiSprite.y
+    );
+
+    let hint = match.playerRole === 'HIDER' ? 'Sembunyi!' : 'Cari lawan!';
+
+    if (match.playerRole === 'HIDER') {
+      // Score: +10/s hidden, +20/s adrenaline bonus while chased!
+      if (res.state === 'CHASE') {
+        match.score += 20 * dtSec;
+        hint = 'DIKEJAR! +20/s';
+      } else if (!res.canSeeTarget) {
+        match.score += 10 * dtSec;
+        hint = 'Tersembunyi +10/s';
+      }
+
+      if (dist <= SIPAK_TAG_DIST) {
+        match.aiTagAccumMs += delta;
+        hint = 'AWAS KETANGKAP!';
+        if (match.aiTagAccumMs >= AI_AUTO_TAG_MS) {
+          this.finishSipakMatch(false, 'Tertangkap oleh AI Pencari!');
+          return;
+        }
+      } else {
+        match.aiTagAccumMs = 0;
+      }
+
+      this.promptBox.setVisible(false);
+    } else {
+      // Player is SEEKER
+      if (dist <= SIPAK_TAG_DIST) {
+        hint = 'TEKAN [E] TAG!';
+        this.promptText.setText('[E] TAG PENGUMPET!');
+        this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
+        this.promptBox.setPosition(Math.round(match.aiSprite.x), Math.round(match.aiSprite.y - 54));
+        this.promptBox.setVisible(true);
+      } else {
+        this.promptBox.setVisible(false);
+      }
+
+      if (Phaser.Input.Keyboard.JustDown(this.keyE) || Phaser.Input.Keyboard.JustDown(this.keySpace)) {
+        this.tryPlayerSipakTag();
+        if (!this.sipak?.active) return;
+      }
+    }
+
+    // Time expiration check
+    if (match.timeLeftSec <= 0) {
+      if (match.playerRole === 'HIDER') {
+        match.score += 200;
+        this.finishSipakMatch(true, 'Berhasil bertahan 60 detik sebagai Pengumpet!');
+      } else {
+        this.finishSipakMatch(false, 'Waktu habis! Pengumpet AI berhasil lolos.');
+      }
+      return;
+    }
+
+    this.syncSipakDebugAndBubbles(match);
+
+    this.game.events.emit('ui:sipak-hud', {
+      active: true,
+      role: match.playerRole,
+      phase: 'ACTIVE',
+      timeLeft: match.timeLeftSec,
+      score: match.score,
+      aiState: res.state,
+      debugOn: this.sipakDebugOn,
+      hint,
+    });
+  }
+
+  private tryPlayerSipakTag(): void {
+    const match = this.sipak;
+    if (!match || !match.active || match.phase !== 'ACTIVE' || match.playerRole !== 'SEEKER') {
+      return;
+    }
+    const dist = Phaser.Math.Distance.Between(
+      this.player.x,
+      this.player.y,
+      match.aiSprite.x,
+      match.aiSprite.y
+    );
+    if (dist <= SIPAK_TAG_DIST) {
+      match.score = Math.round(300 + match.timeLeftSec * 10);
+      this.finishSipakMatch(true, 'Berhasil menangkap Pengumpet AI!');
+    }
+  }
+
+  private syncSipakDebugAndBubbles(match: SipakMatchState): void {
+    const ax = match.aiSprite.x;
+    const ay = match.aiSprite.y;
+    const res = match.lastResult;
+
+    // Alert bubble ('!' or '?')
+    const bubble = res?.bubble ?? '';
+    if (bubble) {
+      match.aiBubbleText.setText(bubble);
+      match.aiBubbleText.setColor(bubble === '!' ? '#ff5252' : '#ffeb3b');
+      match.aiBubbleText.setPosition(Math.round(ax), Math.round(ay - 52));
+      match.aiBubbleText.setVisible(true);
+    } else {
+      match.aiBubbleText.setVisible(false);
+    }
+
+    this.debugGraphics.clear();
+    if (!this.sipakDebugOn) {
+      match.aiStateLabel.setVisible(false);
+      return;
+    }
+
+    const params = match.ai.getVisionParams();
+    const facing = match.ai.getFacingRad();
+    const halfFovRad = Phaser.Math.DegToRad(params.fovDeg / 2);
+
+    // 1. Hearing Radius (90px)
+    const heard = Boolean(res?.heardTarget);
+    this.debugGraphics.lineStyle(1.5, heard ? 0xff9100 : 0x26c6da, heard ? 0.95 : 0.65);
+    this.debugGraphics.strokeCircle(ax, ay, params.hearingRadius);
+    if (heard) {
+      this.debugGraphics.fillStyle(0xff9100, 0.12);
+      this.debugGraphics.fillCircle(ax, ay, params.hearingRadius);
+    }
+
+    // 2. Raycasted Vision Cone (160px, 70deg)
+    const seeing = Boolean(res?.canSeeTarget);
+    const coneColor = seeing ? 0xff5252 : 0xffee58;
+    const rays = 18;
+    const polyPoints: Point[] = [{ x: ax, y: ay }];
+
+    for (let i = 0; i <= rays; i++) {
+      const a = facing - halfFovRad + (i / rays) * (halfFovRad * 2);
+      const end = this.castDebugRay(ax, ay, a, params.range);
+      polyPoints.push(end);
+    }
+
+    this.debugGraphics.fillStyle(coneColor, seeing ? 0.28 : 0.18);
+    this.debugGraphics.beginPath();
+    this.debugGraphics.moveTo(polyPoints[0].x, polyPoints[0].y);
+    for (let i = 1; i < polyPoints.length; i++) {
+      this.debugGraphics.lineTo(polyPoints[i].x, polyPoints[i].y);
+    }
+    this.debugGraphics.closePath();
+    this.debugGraphics.fillPath();
+
+    this.debugGraphics.lineStyle(1, coneColor, 0.85);
+    this.debugGraphics.strokePath();
+
+    // 3. A* Path Polyline
+    const path = res?.path ?? match.ai.getCurrentPath();
+    if (path.length > 0) {
+      this.debugGraphics.lineStyle(1.5, 0x69f0ae, 0.9);
+      this.debugGraphics.beginPath();
+      this.debugGraphics.moveTo(ax, ay);
+      for (const wp of path) {
+        this.debugGraphics.lineTo(wp.x, wp.y);
+      }
+      this.debugGraphics.strokePath();
+
+      this.debugGraphics.fillStyle(0x69f0ae, 0.95);
+      for (const wp of path) {
+        this.debugGraphics.fillCircle(wp.x, wp.y, 2.5);
+      }
+    }
+
+    // 4. FSM State Label
+    match.aiStateLabel.setText(`AI: ${match.ai.getState()}`);
+    match.aiStateLabel.setPosition(ax, ay + 12);
+    match.aiStateLabel.setVisible(true);
+  }
+
+  private castDebugRay(ox: number, oy: number, angle: number, maxDist: number): Point {
+    const step = 8;
+    let lastX = ox;
+    let lastY = oy;
+    for (let d = step; d <= maxDist; d += step) {
+      const px = ox + Math.cos(angle) * d;
+      const py = oy + Math.sin(angle) * d;
+      if (!hasLineOfSight({ x: ox, y: oy }, { x: px, y: py }, this.losGrid, TILE_SIZE)) {
+        return { x: lastX, y: lastY };
+      }
+      lastX = px;
+      lastY = py;
+    }
+    return { x: lastX, y: lastY };
+  }
+
+  private finishSipakMatch(playerWon: boolean, reason: string): void {
+    const match = this.sipak;
+    if (!match) return;
+
+    audioEngine.sfxTag();
+    const finalScore = Math.round(match.score);
+    gameState.recordSipakScore(finalScore);
+    gameState.advanceTimeOfDay();
+
+    let rewardRp = 0;
+    if (playerWon) {
+      rewardRp = 2000;
+      gameState.addMoney(rewardRp);
+      gameState.markActivityDone('sipak_tekong');
+      audioEngine.sfxCoin();
+    } else if (finalScore >= 100) {
+      rewardRp = 500;
+      gameState.addMoney(rewardRp);
+    }
+
+    this.cleanupSipakMatch(true);
+
+    const rewardLine = rewardRp > 0 ? ` Hadiah: +Rp ${rewardRp.toLocaleString('id-ID')}.` : '';
+    this.game.events.emit('ui:dialog', {
+      speaker: playerWon ? 'Menang Sipak Tekong!' : 'Sipak Tekong Selesai',
+      text: `${reason} Skor akhir: ${finalScore}.${rewardLine}`,
+    });
+  }
+
+  private cleanupSipakMatch(restoreVisuals: boolean): void {
+    if (this.sipak) {
+      this.sipak.active = false;
+      this.sipak.aiSprite.destroy();
+      this.sipak.aiBubbleText.destroy();
+      this.sipak.aiStateLabel.destroy();
+      this.sipak = null;
+    }
+    this.debugGraphics?.clear();
+    this.game.events.emit('ui:sipak-hud', { active: false });
+
+    if (restoreVisuals) {
+      this.npcSipakSprite?.setVisible(true);
+      this.kalengSprite?.setTexture('kaleng-stack');
+      this.promptBox?.setVisible(false);
+    }
+  }
+}

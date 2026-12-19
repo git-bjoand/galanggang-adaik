@@ -1,0 +1,369 @@
+// Minang pentatonic Talempong tuning (D5, E5, F#5, A5, B5, D6)
+const TALEMPONG_FREQS = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
+
+// Calm nagari BGM motif (step -> pitchIdx or null)
+const BGM_MELODY: Array<number | null> = [
+  0, null, 2, 3, 4, null, 3, 2,
+  1, null, 2, 0, 3, null, 2, null,
+  0, 2, 4, null, 5, 4, 3, 2,
+  1, null, 0, 2, 0, null, null, null,
+];
+
+export type RhythmJudgment = 'PERFECT' | 'GOOD' | 'MISS';
+
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private muted = false;
+  private bgmTimer: ReturnType<typeof setInterval> | null = null;
+  private bgmStep = 0;
+  private bgmRunning = false;
+
+  private ensureContext(): AudioContext | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : 0.45;
+      this.masterGain.connect(this.ctx.destination);
+      this.noiseBuffer = this.createNoiseBuffer(this.ctx);
+    }
+    return this.ctx;
+  }
+
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = Math.floor(ctx.sampleRate * 0.6);
+    const buf = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < length; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buf;
+  }
+
+  unlock(): void {
+    const ctx = this.ensureContext();
+    if (ctx && ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(
+        muted ? 0 : 0.45,
+        this.ctx.currentTime,
+        0.02,
+      );
+    }
+  }
+
+  isMuted(): boolean {
+    return this.muted;
+  }
+
+  toggleMute(): boolean {
+    this.setMuted(!this.muted);
+    return this.muted;
+  }
+
+  getContextTime(): number {
+    if (this.ctx) {
+      return this.ctx.currentTime;
+    }
+    if (typeof performance !== 'undefined') {
+      return performance.now() / 1000;
+    }
+    return Date.now() / 1000;
+  }
+
+  startBgm(): void {
+    if (this.bgmRunning) return;
+    this.bgmRunning = true;
+    const stepMs = 310; // Gentle ~97 BPM eighth-note pulse
+    this.bgmTimer = setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') {
+        return;
+      }
+      const step = this.bgmStep % BGM_MELODY.length;
+      const pitch = BGM_MELODY[step];
+      const now = this.ctx.currentTime + 0.02;
+      if (pitch !== null) {
+        this.playTalempongNote(pitch, now, 0.36, 0.14);
+      }
+      if (step % 4 === 0) {
+        this.playGandangBeat(step % 8 === 0, now, 0.14);
+      }
+      this.bgmStep = (this.bgmStep + 1) % BGM_MELODY.length;
+    }, stepMs);
+  }
+
+  stopBgm(): void {
+    this.bgmRunning = false;
+    if (this.bgmTimer !== null) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  playTalempongNote(
+    pitchIdx: number,
+    when?: number,
+    duration = 0.42,
+    volume = 0.28,
+  ): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = Math.max(ctx.currentTime, when ?? ctx.currentTime);
+    const freq =
+      TALEMPONG_FREQS[
+        ((Math.floor(pitchIdx) % TALEMPONG_FREQS.length) +
+          TALEMPONG_FREQS.length) %
+          TALEMPONG_FREQS.length
+      ];
+
+    // Bronze bonang fundamental + metallic overtone
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const gain1 = ctx.createGain();
+    const gain2 = ctx.createGain();
+
+    osc1.type = 'triangle';
+    osc1.frequency.setValueAtTime(freq, t);
+
+    osc2.type = 'sine';
+    osc2.frequency.setValueAtTime(freq * 2.74, t);
+
+    gain1.gain.setValueAtTime(0.001, t);
+    gain1.gain.linearRampToValueAtTime(volume, t + 0.006);
+    gain1.gain.exponentialRampToValueAtTime(0.0008, t + duration);
+
+    gain2.gain.setValueAtTime(0.001, t);
+    gain2.gain.linearRampToValueAtTime(volume * 0.42, t + 0.004);
+    gain2.gain.exponentialRampToValueAtTime(0.0008, t + duration * 0.45);
+
+    osc1.connect(gain1);
+    osc2.connect(gain2);
+    gain1.connect(this.masterGain);
+    gain2.connect(this.masterGain);
+
+    osc1.start(t);
+    osc2.start(t);
+    osc1.stop(t + duration + 0.02);
+    osc2.stop(t + duration * 0.5 + 0.02);
+  }
+
+  playGandangBeat(accent: boolean, when?: number, volume = 0.32): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = Math.max(ctx.currentTime, when ?? ctx.currentTime);
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(accent ? 148 : 112, t);
+    osc.frequency.exponentialRampToValueAtTime(accent ? 54 : 46, t + 0.14);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(accent ? volume : volume * 0.72, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + 0.2);
+
+    if (accent && this.noiseBuffer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400, t);
+      filter.Q.value = 1.5;
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(volume * 0.3, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain);
+      noise.start(t);
+      noise.stop(t + 0.06);
+    }
+  }
+
+  private playTone(
+    freqStart: number,
+    freqEnd: number,
+    duration: number,
+    type: OscillatorType = 'triangle',
+    volume = 0.25,
+    delay = 0,
+  ): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const t = ctx.currentTime + delay;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqStart, t);
+    if (freqEnd !== freqStart) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), t + duration);
+    }
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+  }
+
+  private playNoise(
+    duration: number,
+    filterType: BiquadFilterType,
+    freqStart: number,
+    freqEnd: number,
+    volume = 0.22,
+    delay = 0,
+  ): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain || !this.noiseBuffer) return;
+    const t = ctx.currentTime + delay;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freqStart, t);
+    if (freqEnd !== freqStart) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), t + duration);
+    }
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(volume, t + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+    src.start(t);
+    src.stop(t + duration + 0.02);
+  }
+
+  sfxInteract(): void {
+    this.playTone(520, 680, 0.08, 'triangle', 0.2);
+    this.playTone(780, 880, 0.07, 'sine', 0.14, 0.04);
+  }
+
+  sfxThrow(): void {
+    this.playNoise(0.18, 'bandpass', 900, 320, 0.24);
+    this.playTone(420, 190, 0.16, 'sine', 0.14);
+  }
+
+  sfxCanHit(strong = true): void {
+    const base = strong ? 920 : 680;
+    this.playNoise(strong ? 0.26 : 0.14, 'highpass', 1800, 900, strong ? 0.34 : 0.2);
+    this.playTone(base, base * 0.65, 0.18, 'square', 0.18);
+    this.playTone(base * 1.47, base * 1.1, 0.22, 'triangle', 0.16, 0.04);
+    if (strong) {
+      this.playTone(base * 0.85, base * 0.5, 0.2, 'square', 0.14, 0.09);
+    }
+  }
+
+  sfxCanMiss(): void {
+    this.playTone(150, 75, 0.14, 'sine', 0.24);
+    this.playNoise(0.1, 'lowpass', 450, 180, 0.18);
+  }
+
+  sfxAlert(): void {
+    this.playTone(587, 880, 0.11, 'square', 0.2);
+    this.playTone(880, 1175, 0.16, 'square', 0.22, 0.09);
+  }
+
+  sfxInvestigate(): void {
+    this.playTone(440, 520, 0.12, 'triangle', 0.2);
+    this.playTone(520, 659, 0.16, 'triangle', 0.2, 0.11);
+  }
+
+  sfxTag(): void {
+    this.playGandangBeat(true);
+    this.playTone(740, 1175, 0.12, 'triangle', 0.26, 0.02);
+    this.playTone(988, 1318, 0.18, 'triangle', 0.22, 0.1);
+  }
+
+  sfxHoe(): void {
+    this.playNoise(0.14, 'lowpass', 620, 220, 0.28);
+    this.playTone(160, 70, 0.12, 'sawtooth', 0.16);
+  }
+
+  sfxWater(): void {
+    this.playNoise(0.32, 'bandpass', 700, 1600, 0.2);
+    this.playTone(440, 620, 0.09, 'sine', 0.14, 0.02);
+    this.playTone(580, 820, 0.09, 'sine', 0.14, 0.1);
+    this.playTone(740, 980, 0.11, 'sine', 0.14, 0.18);
+  }
+
+  sfxHarvest(): void {
+    this.playNoise(0.14, 'highpass', 2200, 1200, 0.2);
+    this.playTalempongNote(2, undefined, 0.2, 0.22);
+    this.playTalempongNote(4, this.getContextTime() + 0.08, 0.28, 0.22);
+  }
+
+  sfxCoin(): void {
+    this.playTone(987.77, 987.77, 0.09, 'sine', 0.24);
+    this.playTone(1318.5, 1318.5, 0.22, 'sine', 0.26, 0.075);
+  }
+
+  sfxBuffalo(): void {
+    this.playTone(135, 82, 0.14, 'sawtooth', 0.18);
+    this.playNoise(0.1, 'bandpass', 500, 260, 0.22, 0.03);
+  }
+
+  sfxWind(): void {
+    this.playNoise(0.55, 'bandpass', 380, 1100, 0.24);
+  }
+
+  sfxSnap(): void {
+    this.playNoise(0.08, 'highpass', 2400, 900, 0.35);
+    this.playTone(1100, 240, 0.11, 'sawtooth', 0.24);
+  }
+
+  sfxSilekHit(good = true): void {
+    if (good) {
+      this.playNoise(0.09, 'bandpass', 1400, 600, 0.22);
+      this.playGandangBeat(true);
+      this.playTone(659, 880, 0.12, 'triangle', 0.2, 0.03);
+    } else {
+      this.playTone(190, 120, 0.18, 'sawtooth', 0.22);
+    }
+  }
+
+  sfxSleep(): void {
+    const now = this.getContextTime();
+    this.playTalempongNote(4, now, 0.45, 0.18);
+    this.playTalempongNote(3, now + 0.18, 0.45, 0.18);
+    this.playTalempongNote(2, now + 0.36, 0.5, 0.18);
+    this.playTalempongNote(0, now + 0.54, 0.75, 0.2);
+  }
+
+  sfxRhythmHit(judgment: RhythmJudgment): void {
+    if (judgment === 'PERFECT') {
+      this.playTone(1174.66, 1318.5, 0.1, 'sine', 0.18);
+    } else if (judgment === 'GOOD') {
+      this.playTone(880, 880, 0.09, 'triangle', 0.14);
+    } else {
+      this.playTone(165, 110, 0.12, 'sawtooth', 0.18);
+    }
+  }
+}
+
+export const audioEngine = new AudioEngine();
