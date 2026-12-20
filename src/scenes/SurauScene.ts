@@ -788,17 +788,36 @@ export class SurauScene extends Phaser.Scene {
       this.spawnCutsceneActor(id, cols[i], ny(0.49), 'up', false);
     });
 
-    // Saf Cewe 1 (women row 1, separated neatly behind men's saf)
-    const womenRow1: CharacterId[] = ['anduang_ros', 'niniak_nur', 'tek_yanti', 'uni_fitri'];
-    womenRow1.forEach((id, i) => {
-      this.spawnCutsceneActor(id, cols[i], ny(0.59), 'up', false);
+    // Saf Cewe 1 (women row 1, separated neatly behind men's saf, wearing mukena)
+    const womenRow1Mukena = ['mukena-white', 'mukena-cream', 'mukena-sage', 'mukena-white'] as const;
+    womenRow1Mukena.forEach((key, i) => {
+      this.spawnMukenaActor(key, cols[i], ny(0.59));
     });
 
-    // Saf Cewe 2 (women row 2)
-    const womenRow2: CharacterId[] = ['uni_rahmi', 'aulia', 'nisa', 'intan'];
-    womenRow2.forEach((id, i) => {
-      this.spawnCutsceneActor(id, cols[i], ny(0.68), 'up', false);
+    // Saf Cewe 2 (women row 2, wearing mukena)
+    const womenRow2Mukena = ['mukena-cream', 'mukena-sage', 'mukena-white', 'mukena-cream'] as const;
+    womenRow2Mukena.forEach((key, i) => {
+      this.spawnMukenaActor(key, cols[i], ny(0.68));
     });
+  }
+
+  private spawnMukenaActor(textureKey: string, x: number, y: number, seated = false): void {
+    if (seated) {
+      const mat = this.add
+        .ellipse(x, y - 1, 20, 7, 0x7c4f28, 0.78)
+        .setStrokeStyle(0.75, 0xd8aa6e, 0.85)
+        .setDepth(y - 1);
+      this.cutsceneActors.push(mat);
+    }
+
+    const sprite = this.add
+      .image(x, y, textureKey)
+      .setOrigin(0.5, 1)
+      .setDepth(y);
+    if (seated) {
+      sprite.setScale(1, 0.92);
+    }
+    this.cutsceneActors.push(sprite);
   }
 
   private populateBlink3CaritoGathering(): void {
@@ -808,30 +827,36 @@ export class SurauScene extends Phaser.Scene {
     this.spawnCutsceneActor('datuak_rajo_mudo', nx(0.50), ny(0.35), 'down', false);
     this.spawnCutsceneActor('mak_sati', nx(0.38), ny(0.36), 'down', false);
 
-    // All pemuda & pemudi seated in two neat symmetrical arcs facing UP toward Datuak
+    // Pemuda (front symmetrical arc of 6, all facing up)
     const seatedYouth: Array<{
       id: CharacterId;
       x: number;
       y: number;
       facing: 'down' | 'up' | 'left' | 'right';
     }> = [
-      // Pemuda (front symmetrical arc of 6, all facing up)
       { id: 'uda_hendra', x: nx(0.225), y: ny(0.50), facing: 'up' },
       { id: 'farel', x: nx(0.335), y: ny(0.53), facing: 'up' },
       { id: 'bagas', x: nx(0.445), y: ny(0.55), facing: 'up' },
       { id: 'rizal', x: nx(0.555), y: ny(0.55), facing: 'up' },
       { id: 'rehan', x: nx(0.665), y: ny(0.53), facing: 'up' },
       { id: 'diki', x: nx(0.775), y: ny(0.50), facing: 'up' },
-      // Pemudi (second symmetrical arc of 5, all facing up)
-      { id: 'intan', x: nx(0.28), y: ny(0.62), facing: 'up' },
-      { id: 'nisa', x: nx(0.39), y: ny(0.65), facing: 'up' },
-      { id: 'aulia', x: nx(0.50), y: ny(0.66), facing: 'up' },
-      { id: 'uni_rahmi', x: nx(0.61), y: ny(0.65), facing: 'up' },
-      { id: 'uni_fitri', x: nx(0.72), y: ny(0.62), facing: 'up' },
     ];
 
     for (const youth of seatedYouth) {
       this.spawnCutsceneActor(youth.id, youth.x, youth.y, youth.facing, true);
+    }
+
+    // Pemudi (second symmetrical arc of 5, still wearing matching mukena from prayer)
+    const seatedPemudiMukena = [
+      { key: 'mukena-cream', x: nx(0.28), y: ny(0.62) }, // intan
+      { key: 'mukena-white', x: nx(0.39), y: ny(0.65) }, // nisa
+      { key: 'mukena-sage', x: nx(0.50), y: ny(0.66) },  // aulia
+      { key: 'mukena-cream', x: nx(0.61), y: ny(0.65) }, // uni_rahmi
+      { key: 'mukena-white', x: nx(0.72), y: ny(0.62) }, // uni_fitri
+    ] as const;
+
+    for (const pemudi of seatedPemudiMukena) {
+      this.spawnMukenaActor(pemudi.key, pemudi.x, pemudi.y, true);
     }
   }
 

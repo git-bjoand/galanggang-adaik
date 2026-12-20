@@ -57,7 +57,11 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('lapau-koa-tabletop', 'assets/maps/lapau-koa-tabletop.png');
     this.load.image('koa-mak-sati-seated', 'assets/maps/koa-mak-sati-seated.png');
     this.load.image('koa-uda-hendra-seated', 'assets/maps/koa-uda-hendra-seated.png');
+    this.load.image('mukena-white', 'assets/maps/mukena-white.png');
+    this.load.image('mukena-cream', 'assets/maps/mukena-cream.png');
+    this.load.image('mukena-sage', 'assets/maps/mukena-sage.png');
     this.load.audio('sfx-edi-godok', 'assets/audio/sfx/ediGodok.mp3');
+    this.load.audio('ambient-water', 'assets/audio/bgm/suaraAir.mp3');
     this.load.image('dialog-rizal-neutral', 'assets/dialog/rizal/neutral.png');
     for (const id of CHARACTER_IDS) {
       this.load.spritesheet(id, `assets/characters/${id}-sheet.png`, {

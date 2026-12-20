@@ -269,6 +269,7 @@ export class OutdoorScene extends Phaser.Scene {
   private npcSipakLabel: Phaser.GameObjects.Text | null = null;
   private npcVisuals: NpcVisual[] = [];
   private waterwheelSprite: Phaser.GameObjects.Sprite | null = null;
+  private waterAmbientSound: Phaser.Sound.BaseSound | null = null;
 
   private atmosphere!: DayAtmosphereOverlay;
 
@@ -435,6 +436,12 @@ export class OutdoorScene extends Phaser.Scene {
       this.cameras.main.fadeIn(300, 12, 10, 8);
     }
 
+    this.events.on(Phaser.Scenes.Events.PAUSE, () => {
+      if (this.waterAmbientSound && this.waterAmbientSound.isPlaying) {
+        this.waterAmbientSound.pause();
+      }
+    });
+
     this.events.on(Phaser.Scenes.Events.RESUME, () => {
       this.input.keyboard?.resetKeys();
       gameState.setLocation('Nagari Minang');
@@ -456,6 +463,11 @@ export class OutdoorScene extends Phaser.Scene {
       this.cleanupSipakMatch(false);
       this.prologue?.destroy();
       this.prologue = null;
+      if (this.waterAmbientSound) {
+        this.waterAmbientSound.stop();
+        this.waterAmbientSound.destroy();
+        this.waterAmbientSound = null;
+      }
       this.cleanupEventBus();
       if (this.unsubscribeState) {
         this.unsubscribeState();
@@ -700,7 +712,71 @@ export class OutdoorScene extends Phaser.Scene {
     return false;
   }
 
+  private getDistanceToWater(px: number, py: number): number {
+    let minDist = Infinity;
+
+    // 1. River polyline segments
+    for (let i = 1; i < RIVER_WAYPOINTS.length; i++) {
+      const a = RIVER_WAYPOINTS[i - 1];
+      const b = RIVER_WAYPOINTS[i];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const lenSq = abx * abx + aby * aby;
+      const t = lenSq > 0 ? Phaser.Math.Clamp(((px - a.x) * abx + (py - a.y) * aby) / lenSq, 0, 1) : 0;
+      const cx = a.x + t * abx;
+      const cy = a.y + t * aby;
+      const d = Math.hypot(px - cx, py - cy);
+      if (d < minDist) minDist = d;
+    }
+
+    // 2. Waterwheel, Waterfall, and Stone Well near Lapau
+    const extraWaterPoints: readonly Point[] = [
+      { x: 121, y: 599 }, // kincir air
+      { x: 44, y: 638 }, // air terjun sawah
+      { x: 685, y: 720 }, // sumur batu dekat Lapau
+    ];
+    for (const wp of extraWaterPoints) {
+      const d = Math.hypot(px - wp.x, py - wp.y);
+      if (d < minDist) minDist = d;
+    }
+
+    return minDist;
+  }
+
+  private updateWaterAmbient(): void {
+    if (!this.cache.audio.exists('ambient-water')) return;
+
+    const muted = audioEngine.isMuted() || Boolean(this.prologue?.isActive);
+    const maxDist = 200;
+    const fullVolDist = 36;
+    const maxVol = 0.55;
+
+    const d = this.player ? this.getDistanceToWater(this.player.x, this.player.y) : Infinity;
+    const ratio = muted
+      ? 0
+      : Phaser.Math.Clamp((maxDist - d) / (maxDist - fullVolDist), 0, 1);
+    const targetVol = ratio * maxVol;
+
+    if (!this.waterAmbientSound) {
+      if (targetVol <= 0.01 || !this.audioStarted) return;
+      this.waterAmbientSound = this.sound.add('ambient-water', { loop: true, volume: targetVol });
+      this.waterAmbientSound.play();
+      return;
+    }
+
+    const snd = this.waterAmbientSound as Phaser.Sound.WebAudioSound | Phaser.Sound.HTML5AudioSound;
+    if (targetVol <= 0.01) {
+      if (snd.isPlaying) snd.pause();
+      if (typeof snd.setVolume === 'function') snd.setVolume(0);
+    } else {
+      if (typeof snd.setVolume === 'function') snd.setVolume(targetVol);
+      if (snd.isPaused) snd.resume();
+      else if (!snd.isPlaying && this.audioStarted) snd.play();
+    }
+  }
+
   private updateAmbientEffects(time: number, delta: number): void {
+    this.updateWaterAmbient();
     const dtSec = delta / 1000;
 
     // River ripples scrolling downstream

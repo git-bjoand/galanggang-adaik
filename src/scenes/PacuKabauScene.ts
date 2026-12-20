@@ -105,6 +105,8 @@ export class PacuKabauScene extends Phaser.Scene {
   private trackGraphics!: Phaser.GameObjects.Graphics;
   private actorGraphics!: Phaser.GameObjects.Graphics;
   private fxGraphics!: Phaser.GameObjects.Graphics;
+  private playerJockeySprite!: Phaser.GameObjects.Sprite;
+  private rivalJockeySprite!: Phaser.GameObjects.Sprite;
 
   // HUD elements
   private rankText!: Phaser.GameObjects.Text;
@@ -139,6 +141,24 @@ export class PacuKabauScene extends Phaser.Scene {
     this.trackGraphics = this.add.graphics().setDepth(4);
     this.actorGraphics = this.add.graphics().setDepth(10);
     this.fxGraphics = this.add.graphics().setDepth(16);
+
+    // Real pixel-art jockey sprites (Rizal & Mak Darman viewed from behind)
+    this.rivalJockeySprite = this.add
+      .sprite(VIEW_W / 2, 220, 'mak_darman', 6)
+      .setOrigin(0.5, 1)
+      .setDepth(11)
+      .setVisible(false);
+    if (this.anims.exists('mak_darman-walk-up')) {
+      this.rivalJockeySprite.play('mak_darman-walk-up');
+    }
+
+    this.playerJockeySprite = this.add
+      .sprite(VIEW_W / 2, 314, 'rizal', 6)
+      .setOrigin(0.5, 1)
+      .setDepth(13);
+    if (this.anims.exists('rizal-walk-up')) {
+      this.playerJockeySprite.play('rizal-walk-up');
+    }
 
     this.generateTrackObjects();
     this.initClouds();
@@ -920,7 +940,7 @@ export class PacuKabauScene extends Phaser.Scene {
     g.fillStyle(0x4b873c, 1);
     g.fillRect(0, HORIZON_Y, VIEW_W, TRACK_BOTTOM_Y - HORIZON_Y);
 
-    // Horizontal scrolling sawah depth strips (pseudo-3D perspective!)
+    // Pass 1: Flanking terraced rice paddy strips & water sheen (drawn completely behind the track)
     const stripCount = 26;
     const stripWorldLen = 28;
     for (let i = stripCount - 1; i >= 0; i--) {
@@ -932,12 +952,10 @@ export class PacuKabauScene extends Phaser.Scene {
       const worldBand = Math.floor((this.playerZ + zNear) / stripWorldLen);
       const isAlt = worldBand % 2 === 0;
 
-      // Flanking terraced rice paddy strips (left & right of bunds)
       const grassCol = isAlt ? 0x569641 : 0x4b8739;
       g.fillStyle(grassCol, 1);
       g.fillRect(0, Math.floor(pFar.y), VIEW_W, Math.ceil(pNear.y - pFar.y) + 1);
 
-      // Subtle flooded rice terrace water sheen on outer sawah
       if (isAlt && pNear.y - pFar.y > 2) {
         g.fillStyle(0x88b88c, 0.32);
         const sheenH = Math.max(1, (pNear.y - pFar.y) * 0.32);
@@ -945,6 +963,17 @@ export class PacuKabauScene extends Phaser.Scene {
         const rightStart = pFar.x + pFar.halfW + 14;
         g.fillRect(rightStart, pFar.y + 1, Math.max(0, VIEW_W - rightStart), sheenH);
       }
+    }
+
+    // Pass 2: Raised pematang bunds, muddy track basin, and ripples (no grass overdraw lines!)
+    for (let i = stripCount - 1; i >= 0; i--) {
+      const zNear = (i / stripCount) * VIEW_DEPTH;
+      const zFar = ((i + 1) / stripCount) * VIEW_DEPTH;
+      const pNear = this.project(zNear, 0);
+      const pFar = this.project(zFar, 0);
+
+      const worldBand = Math.floor((this.playerZ + zNear) / stripWorldLen);
+      const isAlt = worldBand % 2 === 0;
 
       // Raised green-muddy pematang (sawah bunds) framing left & right edges of track
       const bundWFar = Math.max(6, pFar.halfW * 0.14);
@@ -965,8 +994,8 @@ export class PacuKabauScene extends Phaser.Scene {
         [
           new Phaser.Geom.Point(leftOuterFar, pFar.y),
           new Phaser.Geom.Point(leftInnerFar, pFar.y),
-          new Phaser.Geom.Point(leftInnerNear, pNear.y),
-          new Phaser.Geom.Point(leftOuterNear, pNear.y),
+          new Phaser.Geom.Point(leftInnerNear, pNear.y + 1),
+          new Phaser.Geom.Point(leftOuterNear, pNear.y + 1),
         ],
         true
       );
@@ -974,8 +1003,8 @@ export class PacuKabauScene extends Phaser.Scene {
         [
           new Phaser.Geom.Point(rightInnerFar, pFar.y),
           new Phaser.Geom.Point(rightOuterFar, pFar.y),
-          new Phaser.Geom.Point(rightOuterNear, pNear.y),
-          new Phaser.Geom.Point(rightInnerNear, pNear.y),
+          new Phaser.Geom.Point(rightOuterNear, pNear.y + 1),
+          new Phaser.Geom.Point(rightInnerNear, pNear.y + 1),
         ],
         true
       );
@@ -1154,12 +1183,20 @@ export class PacuKabauScene extends Phaser.Scene {
         0
       );
 
+      this.rivalJockeySprite
+        .setVisible(true)
+        .setPosition(Math.round(p.x), Math.round(p.y + 8 * p.scale + bob))
+        .setScale(Math.max(0.25, p.scale * 1.12))
+        .setDepth(p.y < 230 ? 9 : 11);
+      this.rivalJockeySprite.anims.timeScale = Phaser.Math.Clamp(this.rivalSpeed / 150, 0.5, 1.8);
+
       this.rivalWorldTag
         .setVisible(true)
         .setPosition(Math.round(p.x), Math.round(p.y - 46 * p.scale + bob))
         .setFontSize(`${Math.max(8, Math.round(10 * Math.min(1.15, p.scale + 0.25)))}px`);
       this.rivalRearBadge.setVisible(false);
     } else {
+      this.rivalJockeySprite.setVisible(false);
       this.rivalWorldTag.setVisible(false);
       if (relZ < -24) {
         const behindM = Math.max(1, Math.round(Math.abs(relZ) / 8));
@@ -1189,6 +1226,14 @@ export class PacuKabauScene extends Phaser.Scene {
       this.whipAnimTimer,
       sway
     );
+
+    const ox = playerScreenX + sway * 0.4;
+    this.playerJockeySprite
+      .setPosition(Math.round(ox + sway * 0.55), Math.round(playerBaseY + 12))
+      .setScale(1.42)
+      .setAngle(Phaser.Math.Clamp(this.playerLatVel * 3.5, -10, 10));
+    this.playerJockeySprite.anims.timeScale =
+      this.playerSpeed > 15 ? Phaser.Math.Clamp(this.playerSpeed / 145, 0.55, 1.9) : 0.25;
   }
 
   /**
@@ -1282,62 +1327,24 @@ export class PacuKabauScene extends Phaser.Scene {
     g.fillRect(ox - 32 * s, baseY - 37 * s, 4 * s, 7 * s);
     g.fillRect(ox + 28 * s, baseY - 37 * s, 4 * s, 7 * s);
 
-    // Jockey crouched directly behind between the two buffaloes!
+    // Whip effects only — jockey bodies are rendered by real pixel-art sprites (rizal & mak_darman)
     const jx = ox + sway * 0.55;
     const jy = baseY - 12 * s;
 
     if (isDarman) {
-      // Pak Darman from behind: weathered dark vest + iconic conical straw tuduang hat!
-      // Arms reaching out to both buffalo tails
-      g.lineStyle(Math.max(1.5, 4.5 * s), 0xc58d5d, 1);
-      g.lineBetween(jx - 8 * s, jy - 10 * s, ox - 28 * s, baseY - 6 * s);
-      g.lineBetween(jx + 8 * s, jy - 10 * s, ox + 28 * s, baseY - 6 * s);
-
-      // Torso (maroon/brown farmer shirt)
-      g.fillStyle(0x1b120d, 1);
-      g.fillRoundedRect(jx - 13 * s, jy - 15 * s, 26 * s, 24 * s, 5 * s);
-      g.fillStyle(0x7c3322, 1);
-      g.fillRoundedRect(jx - 11 * s, jy - 13 * s, 22 * s, 20 * s, 4 * s);
-      g.fillStyle(0xd49a45, 0.85);
-      g.fillRect(jx - 11 * s, jy + 2 * s, 22 * s, 3 * s);
-
-      // Conical farmer tuduang straw hat
-      g.fillStyle(0x2b1a0e, 1);
-      g.fillTriangle(jx - 18 * s, jy - 19 * s, jx, jy - 37 * s, jx + 18 * s, jy - 19 * s);
-      g.fillStyle(0xd6a756, 1);
-      g.fillTriangle(jx - 15 * s, jy - 20 * s, jx, jy - 34 * s, jx + 15 * s, jy - 20 * s);
-      g.fillStyle(0xb82925, 1);
-      g.fillRect(jx - 12 * s, jy - 21 * s, 24 * s, 2.5 * s);
-
-      // Rival whip arc when cracking
       if (whipTimer > 0) {
         g.lineStyle(Math.max(1.5, 2.5 * s), 0xffe49c, 0.9);
         g.lineBetween(jx + 10 * s, jy - 16 * s, ox + 28 * s, baseY - 46 * s);
       }
     } else {
-      // Player POV (Rizal crouched directly behind, holding tails & cracking bamboo whip!)
-      // Left forearm gripping left buffalo tail/rope
-      g.lineStyle(Math.max(2, 6.5 * s), 0x2b180e, 1);
-      g.lineBetween(jx - 13 * s, jy - 4 * s, ox - 29 * s, baseY - 12 * s);
-      g.lineStyle(Math.max(2, 4.5 * s), 0xd8a373, 1);
-      g.lineBetween(jx - 13 * s, jy - 4 * s, ox - 29 * s, baseY - 12 * s);
-
-      // Right forearm holding bamboo whip (lifts & snaps forward on whipTimer!)
       const whipLift = whipTimer > 0 ? Math.sin((whipTimer / 0.22) * Math.PI) : 0;
-      const rHandX = ox + 27 * s - whipLift * 8 * s;
-      const rHandY = baseY - 13 * s - whipLift * 18 * s;
-      g.lineStyle(Math.max(2, 6.5 * s), 0x2b180e, 1);
-      g.lineBetween(jx + 13 * s, jy - 4 * s, rHandX, rHandY);
-      g.lineStyle(Math.max(2, 4.5 * s), 0xd8a373, 1);
-      g.lineBetween(jx + 13 * s, jy - 4 * s, rHandX, rHandY);
-
-      // Bamboo whip rod + crack flash!
+      const rHandX = ox + 24 * s - whipLift * 8 * s;
+      const rHandY = baseY - 14 * s - whipLift * 18 * s;
       const whipTipX = rHandX + 10 * s - whipLift * 36 * s;
       const whipTipY = rHandY - 26 * s - whipLift * 16 * s;
       g.lineStyle(2.5 * s, 0xd8a24a, 1);
       g.lineBetween(rHandX, rHandY, whipTipX, whipTipY);
       if (whipTimer > 0.08) {
-        // Motion crack swoosh & bright gold snap spark
         g.lineStyle(2 * s, 0xfff3b0, 0.88);
         g.beginPath();
         g.moveTo(whipTipX + 26 * s, whipTipY + 12 * s);
@@ -1347,31 +1354,6 @@ export class PacuKabauScene extends Phaser.Scene {
         g.fillStyle(0xfff7cc, 0.95);
         g.fillCircle(whipTipX, whipTipY, 4.5 * s);
       }
-
-      // Rizal's shoulders & torso (crouched POV foreground — dark obsidian/red Minang vest & songket trim)
-      g.fillStyle(0x1b120d, 1);
-      g.fillRoundedRect(jx - 18 * s, jy - 12 * s, 36 * s, 26 * s, 7 * s);
-      g.fillStyle(0x28303d, 1);
-      g.fillRoundedRect(jx - 16 * s, jy - 10 * s, 32 * s, 23 * s, 6 * s);
-      // Crimson-gold diagonal Minang songket sash across Rizal's back
-      g.lineStyle(4 * s, 0xb82925, 1);
-      g.lineBetween(jx - 12 * s, jy - 8 * s, jx + 12 * s, jy + 10 * s);
-      g.lineStyle(1.5 * s, 0xf5c84c, 1);
-      g.lineBetween(jx - 12 * s, jy - 8 * s, jx + 12 * s, jy + 10 * s);
-
-      // Rizal's head from behind (dark wavy hair + crimson/gold deta headband)
-      g.fillStyle(0x1b120d, 1);
-      g.fillCircle(jx, jy - 19 * s, 11 * s);
-      g.fillStyle(0x2c221e, 1);
-      g.fillCircle(jx, jy - 20 * s, 9.5 * s);
-      // Minang deta headband with fluttering knot tails
-      g.fillStyle(0xb82925, 1);
-      g.fillRect(jx - 10 * s, jy - 22 * s, 20 * s, 3.5 * s);
-      g.fillStyle(0xf5c84c, 1);
-      g.fillRect(jx - 10 * s, jy - 20 * s, 20 * s, 1.5 * s);
-      const ribbonWave = Math.sin(this.elapsedSec * 14) * 3 * s;
-      g.lineStyle(2 * s, 0xb82925, 1);
-      g.lineBetween(jx + 7 * s, jy - 20 * s, jx + 14 * s + ribbonWave, jy - 14 * s);
     }
   }
 
