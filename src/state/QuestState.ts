@@ -1,10 +1,11 @@
 import { MAIN_QUESTS, getMainQuestById, type MainQuestDef } from '../data/mainQuests';
 import { SIDE_QUESTS, type SideQuestDef } from '../data/sideQuests';
 import type { ActivityId } from './GameState';
+import { isFamilyNpc } from './SocialState';
 
 export const QUEST_STORAGE_KEY = 'nagari_pixel_quests_v1';
 
-export type SideQuestStatus = 'AVAILABLE' | 'ACTIVE' | 'COMPLETED';
+export type SideQuestStatus = 'AVAILABLE' | 'ACTIVE' | 'READY' | 'COMPLETED';
 
 export interface AppointmentEntry {
   id: string;
@@ -26,6 +27,7 @@ export interface QuestSaveData {
   caritoDoneDays: number[];
   lastActivityEvent: string | null;
   appointments: AppointmentEntry[];
+  mainTalks: Record<string, string[]>;
 }
 
 function createDefaults(): QuestSaveData {
@@ -39,6 +41,7 @@ function createDefaults(): QuestSaveData {
     caritoDoneDays: [],
     lastActivityEvent: null,
     appointments: [],
+    mainTalks: {},
   };
 }
 
@@ -89,6 +92,7 @@ export class QuestStateManager {
           : [],
         lastActivityEvent: typeof p.lastActivityEvent === 'string' ? p.lastActivityEvent : null,
         appointments: Array.isArray(p.appointments) ? p.appointments : [],
+        mainTalks: p.mainTalks && typeof p.mainTalks === 'object' ? p.mainTalks : {},
       };
     } catch {
       return base;
@@ -260,6 +264,8 @@ export class QuestStateManager {
     paddySold?: boolean;
     completedActivityId?: ActivityId;
     cultureCount?: number;
+    talkedNpcId?: string;
+    storyEvent?: 'alek' | 'epilog';
   }): MainQuestDef | null {
     const active = this.getActiveMainQuest(context.day);
     if (!active) return null;
@@ -268,10 +274,13 @@ export class QuestStateManager {
     switch (active.triggerType) {
       case 'talk_npc':
       case 'meet_group':
-        met = Boolean(
-          active.targetNpcIds?.length &&
-            active.targetNpcIds.every((id) => this.data.metNpcs.includes(id))
-        );
+        if (!context.talkedNpcId || !active.targetNpcIds?.some((id) => id === context.talkedNpcId)) break;
+        const talks = this.data.mainTalks[active.id] ?? [];
+        if (!talks.includes(context.talkedNpcId)) {
+          this.data.mainTalks[active.id] = [...talks, context.talkedNpcId];
+          this.save();
+        }
+        met = active.targetNpcIds.every((id) => this.data.mainTalks[active.id].includes(id));
         break;
       case 'paddy_plant':
         met = Boolean(context.paddyPlantedOrWatered);
@@ -286,10 +295,10 @@ export class QuestStateManager {
         met = (context.cultureCount ?? 0) >= (active.targetCultureCount ?? 3);
         break;
       case 'alek_ready':
-        met = context.day >= 30;
+        met = context.day >= 30 && context.storyEvent === 'alek';
         break;
       case 'epilog':
-        met = context.day >= 31;
+        met = context.day >= 31 && context.storyEvent === 'epilog';
         break;
     }
 
@@ -305,9 +314,11 @@ export class QuestStateManager {
     getFriendship: (npcId: string) => number
   ): SideQuestDef[] {
     return SIDE_QUESTS.filter((sq) => {
-      if (this.getSideQuestStatus(sq.id) === 'COMPLETED') return false;
+      const status = this.getSideQuestStatus(sq.id);
+      if (status === 'COMPLETED') return false;
+      if (status === 'ACTIVE' || status === 'READY') return true;
       if (day < sq.minDay) return false;
-      if (getFriendship(sq.npcId) < sq.minFriendship) return false;
+      if (!isFamilyNpc(sq.npcId) && (!this.hasMetNpc(sq.npcId) || getFriendship(sq.npcId) < sq.minFriendship)) return false;
       if (sq.requiredMainQuestId && !this.data.completedMainQuestIds.includes(sq.requiredMainQuestId)) {
         return false;
       }
@@ -315,10 +326,18 @@ export class QuestStateManager {
     });
   }
 
+  acceptSideQuest(id: string, day: number, getFriendship: (npcId: string) => number): boolean {
+    if (this.getSideQuestStatus(id) !== 'AVAILABLE' || !this.getAvailableSideQuests(day, getFriendship).some((q) => q.id === id)) return false;
+    this.data.sideQuestStatus[id] = 'ACTIVE';
+    this.save();
+    this.emit();
+    return true;
+  }
+
   completeSideQuest(id: string): SideQuestDef | null {
     const sq = SIDE_QUESTS.find((item) => item.id === id);
     if (!sq) return null;
-    if (this.getSideQuestStatus(id) === 'COMPLETED') return null;
+    if (this.getSideQuestStatus(id) !== 'READY') return null;
     this.data.sideQuestStatus[id] = 'COMPLETED';
     if (sq.rewardReputation) this.data.reputation += sq.rewardReputation;
     if (sq.rewardAlekProgress) {
@@ -328,6 +347,14 @@ export class QuestStateManager {
     this.save();
     this.emit();
     return sq;
+  }
+
+  markSideQuestReady(id: string): boolean {
+    if (this.getSideQuestStatus(id) !== 'ACTIVE') return false;
+    this.data.sideQuestStatus[id] = 'READY';
+    this.save();
+    this.emit();
+    return true;
   }
 
   evaluateSideQuestTriggers(context: {
@@ -341,6 +368,7 @@ export class QuestStateManager {
     const eligible = this.getAvailableSideQuests(context.day, context.getFriendship);
     const completed: SideQuestDef[] = [];
     for (const sq of eligible) {
+      if (this.getSideQuestStatus(sq.id) !== 'ACTIVE') continue;
       let met = false;
       switch (sq.completionAction) {
         case 'talk_npc':
@@ -359,8 +387,7 @@ export class QuestStateManager {
           break;
       }
       if (met) {
-        const done = this.completeSideQuest(sq.id);
-        if (done) completed.push(done);
+        if (this.markSideQuestReady(sq.id)) completed.push(sq);
       }
     }
     return completed;

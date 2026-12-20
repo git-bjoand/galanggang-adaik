@@ -426,14 +426,27 @@ export class KoaScene extends Phaser.Scene {
     this.deck = createShuffledKoaDeck();
     this.discardPile = [];
     this.hands = [[], [], [], []];
+    let practiceDraw: KoaCard | undefined;
+
+    if (this.tutorialMode) {
+      for (const id of ['koa_0', 'koa_0', 'koa_3', 'koa_3', 'koa_8']) {
+        const index = this.deck.findIndex((card) => card.id === id);
+        this.hands[0].push(...this.deck.splice(index, 1));
+      }
+      const targetIndex = this.deck.findIndex((card) => card.id === 'koa_0');
+      this.discardPile.push(...this.deck.splice(targetIndex, 1));
+      [practiceDraw] = this.deck.splice(this.deck.findIndex((card) => card.id === 'koa_0'), 1);
+    }
 
     for (let i = 0; i < 5; i++) {
       for (let p = 0; p < 4; p++) {
+        if (p === 0 && this.tutorialMode) continue;
         this.hands[p].push(this.deck.pop()!);
       }
     }
     this.hands[0] = sortKoaHand(this.hands[0]);
-    this.discardPile.push(this.deck.pop()!);
+    if (!this.tutorialMode) this.discardPile.push(this.deck.pop()!);
+    else if (practiceDraw) this.deck.push(practiceDraw);
 
     this.activeTurn = 0;
     this.phase = 'DRAW';
@@ -615,6 +628,7 @@ export class KoaScene extends Phaser.Scene {
   }
 
   private onPlayerEnteredDiscard(): void {
+    this.tutorialDrawDone = true;
     const canWin = findWinningDiscardIndex(this.hands[0]) !== -1;
     const counts = Array.from(countById(this.hands[0]).values());
     const hasTrio = counts.some((c) => c >= 3);
@@ -622,8 +636,7 @@ export class KoaScene extends Phaser.Scene {
 
     if (canWin) {
       this.setDatuakCoach('NAH! Rancak bana, Ijal! Sudah lengkap 1 Trio + 1 Pasang — klik tombol KOA! sekarang!');
-    } else if (this.tutorialMode && !this.tutorialDrawDone) {
-      this.tutorialDrawDone = true;
+    } else if (this.tutorialMode && !this.tutorialDiscardDone) {
       this.setDatuakCoach(
         'Bagus! Sekarang tanganmu 6 kartu. Buang 1 kartu yang tidak punya kembaran (lihat panah BUANG).'
       );
@@ -669,6 +682,7 @@ export class KoaScene extends Phaser.Scene {
     if (winDiscardIdx === -1) return;
     const [spare] = this.hands[0].splice(winDiscardIdx, 1);
     this.discardPile.push(spare);
+    this.tutorialDiscardDone = true;
     this.finishMatch(0);
   }
 
@@ -743,8 +757,12 @@ export class KoaScene extends Phaser.Scene {
     const elapsedSec = Math.max(1, Math.round((this.time.now - this.matchStartMs) / 1000));
 
     // Hospitality reward from Tek Yanti (no gambling!)
-    gameState.addMakanan(1);
-    if (playerWon) {
+    const hospitality = gameState.getQuestFlag('koa_reward_day') !== gameState.day;
+    if (hospitality) {
+      gameState.addMakanan(1);
+      gameState.setQuestFlag('koa_reward_day', gameState.day);
+    }
+    if (playerWon && hospitality) {
       gameState.addMoney(500);
       audioEngine.sfxCoin();
     } else {
@@ -752,7 +770,9 @@ export class KoaScene extends Phaser.Scene {
     }
 
     const firstTime = !gameState.getQuestFlag('koa_tutorial_done');
-    gameState.setQuestFlag('koa_tutorial_done', true);
+    if (firstTime && playerWon && this.tutorialDrawDone && this.tutorialDiscardDone) {
+      gameState.setQuestFlag('koa_tutorial_done', true);
+    }
 
     const datuakBonus = playerWon ? 4.0 : 2.5;
     const npcBonus = playerWon ? 3.0 : 2.0;
@@ -762,11 +782,11 @@ export class KoaScene extends Phaser.Scene {
       firstTime
         ? 'Datuak Rajo Mudo mengajari Rizal bermain Koa untuk pertama kalinya di Lapau.'
         : 'Rizal bermain Koa santai bersama Datuak dan warga di Lapau.',
-      true
+      false
     );
-    socialState.applyActivityBonus('mak_darman', npcBonus, 'Main Koa malam bersama Rizal di Lapau.', true);
-    socialState.applyActivityBonus('mak_sati', npcBonus, 'Main Koa malam bersama Rizal di Lapau.', true);
-    socialState.applyActivityBonus('uda_hendra', npcBonus, 'Main Koa malam bersama Rizal di Lapau.', true);
+    socialState.applyActivityBonus('mak_darman', npcBonus, 'Main Koa malam bersama Rizal di Lapau.');
+    socialState.applyActivityBonus('mak_sati', npcBonus, 'Main Koa malam bersama Rizal di Lapau.');
+    socialState.applyActivityBonus('uda_hendra', npcBonus, 'Main Koa malam bersama Rizal di Lapau.');
 
     const title =
       winnerSlot === null
@@ -774,7 +794,7 @@ export class KoaScene extends Phaser.Scene {
         : playerWon
           ? 'RIZAL MENANG — KOA!'
           : `${SEATS[winnerSlot].name.toUpperCase()} MENANG KOA!`;
-    const rewardLabel = playerWon
+    const rewardLabel = !hospitality ? 'Traktiran hari ini sudah diterima' : playerWon
       ? '+Rp 500 & +1 Teh Talua/Makanan'
       : '+1 Teh Talua/Makanan (Traktiran)';
 
@@ -787,13 +807,13 @@ export class KoaScene extends Phaser.Scene {
         { label: 'Pemenang', value: winnerSlot === null ? 'Seri (Kartu habis)' : SEATS[winnerSlot].name },
         { label: 'Durasi', value: `${elapsedSec} detik` },
         { label: 'Traktiran Tek Yanti', value: rewardLabel },
-        { label: 'Relasi Lapau', value: `Datuak +${datuakBonus.toFixed(1)}, lainnya +${npcBonus.toFixed(1)}` },
+        { label: 'Latihan', value: gameState.getQuestFlag('koa_tutorial_done') ? 'Koa siap dimainkan bebas' : 'Coba lagi bersama Datuak' },
       ],
       promptText: '[E / Space] Kembali ke Lapau',
     }).setDepth(90);
   }
 
   private exitToLapau(): void {
-    this.scene.start('LapauScene');
+    this.scene.start('LapauScene', { fromKoa: true });
   }
 }

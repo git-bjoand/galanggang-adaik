@@ -1454,7 +1454,7 @@ export class TariGelombangScene extends Phaser.Scene {
       : `Latihan Tari Gelombang selesai (${accuracy}%). Coba lagi nanti!`;
 
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'tari_gelombang',
@@ -1467,7 +1467,7 @@ export class TariGelombangScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();

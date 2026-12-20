@@ -11,7 +11,8 @@ type SilekStance =
   | 'TANGKIS_ATAS'
   | 'KUDA_KUDA'
   | 'TANGKIS_KANAN'
-  | 'SERANG';
+  | 'SERANG'
+  | 'MISS';
 
 interface MoveInfo {
   key: SilekMoveKey;
@@ -130,15 +131,18 @@ export class SilekScene extends Phaser.Scene {
 
     this.drawSurauCourtyard();
     this.fighterShadowGraphics = this.add.graphics().setDepth(9);
+    const rizalKey = this.textures.exists('silek-rizal') ? 'silek-rizal' : 'rizal';
+    const makSatiKey = this.textures.exists('silek-mak-sati') ? 'silek-mak-sati' : 'mak_sati';
     this.playerSprite = this.add
-      .sprite(205, 290, 'rizal', 18)
+      .sprite(205, 290, rizalKey, rizalKey === 'silek-rizal' ? 0 : 18)
       .setOrigin(0.5, 1)
-      .setScale(2.05)
+      .setScale(rizalKey === 'silek-rizal' ? 1.0 : 2.05)
       .setDepth(10);
     this.guruSprite = this.add
-      .sprite(435, 290, 'mak_sati', 12)
+      .sprite(435, 290, makSatiKey, makSatiKey === 'silek-mak-sati' ? 0 : 12)
       .setOrigin(0.5, 1)
-      .setScale(2.05)
+      .setScale(makSatiKey === 'silek-mak-sati' ? 1.0 : 2.05)
+      .setFlipX(makSatiKey === 'silek-mak-sati')
       .setDepth(10);
     this.fighterGraphics = this.add.graphics().setDepth(12);
     this.sequenceContainer = this.add.container(0, 0).setDepth(22);
@@ -590,6 +594,8 @@ export class SilekScene extends Phaser.Scene {
   private handleMistake(reason: string): void {
     audioEngine.sfxSilekHit(false);
     this.cameras.main.shake(150, 0.005);
+    this.playerStance = 'MISS';
+    this.playerStanceTimerMs = 650;
     this.lives -= 1;
     this.updateHeader();
     this.showFeedback(reason, '#ff6b6b');
@@ -727,48 +733,85 @@ export class SilekScene extends Phaser.Scene {
     facing: 1 | -1,
     stance: SilekStance
   ): void {
-    const baseScale = 2.05;
-    const idleBob = stance === 'IDLE' ? Math.sin(this.animTime * 4) * 2 : 0;
+    const isSilatSheet =
+      sprite.texture.key === 'silek-rizal' || sprite.texture.key === 'silek-mak-sati';
+    const baseScale = isSilatSheet ? 1.0 : 2.05;
+    const idleBob = stance === 'IDLE' ? Math.sin(this.animTime * 4) * 1.5 : 0;
 
-    let frame = facing === 1 ? 18 : 12;
+    let frame = isSilatSheet ? 0 : facing === 1 ? 18 : 12;
+    let flipX = isSilatSheet && facing === -1;
     let x = baseX;
     let y = baseY + idleBob;
     let scaleX = baseScale;
     let scaleY = baseScale;
     let angle = 0;
 
-    if (stance === 'KUDA_KUDA') {
-      frame = 24;
-      y = baseY + 2;
-      scaleX = baseScale * 1.15;
-      scaleY = baseScale * 0.84;
-    } else if (stance === 'TANGKIS_ATAS') {
-      frame = facing === 1 ? 19 : 13;
-      y = baseY - 4;
-      scaleX = baseScale * 0.94;
-      scaleY = baseScale * 1.08;
-    } else if (stance === 'TANGKIS_KIRI') {
-      frame = facing === 1 ? 12 : 14;
-      x = baseX - 12;
-      y = baseY;
-      angle = -7;
-    } else if (stance === 'TANGKIS_KANAN') {
-      frame = facing === 1 ? 20 : 18;
-      x = baseX + 12;
-      y = baseY;
-      angle = 7;
-    } else if (stance === 'SERANG') {
-      frame = facing === 1 ? 21 : 15;
-      x = baseX + facing * 22;
-      y = baseY;
-      scaleX = baseScale * 1.12;
-      scaleY = baseScale * 0.94;
-      angle = facing * 10;
+    if (isSilatSheet) {
+      if (stance === 'KUDA_KUDA') {
+        frame = 2;
+        flipX = false;
+        y = baseY;
+      } else if (stance === 'TANGKIS_ATAS') {
+        frame = 3;
+        flipX = facing === -1;
+        y = baseY - 2;
+      } else if (stance === 'TANGKIS_KIRI') {
+        frame = 1;
+        flipX = false;
+        x = baseX - 10;
+        y = baseY;
+      } else if (stance === 'TANGKIS_KANAN') {
+        frame = 4;
+        flipX = false;
+        x = baseX + 10;
+        y = baseY;
+      } else if (stance === 'SERANG') {
+        frame = facing === 1 ? 4 : 1;
+        flipX = false;
+        x = baseX + facing * 20;
+        y = baseY;
+        angle = facing * 6;
+      } else if (stance === 'MISS') {
+        frame = 5;
+        flipX = false;
+        x = baseX - facing * 10;
+        y = baseY;
+      }
+    } else {
+      if (stance === 'KUDA_KUDA') {
+        frame = 24;
+        y = baseY + 2;
+        scaleX = baseScale * 1.15;
+        scaleY = baseScale * 0.84;
+      } else if (stance === 'TANGKIS_ATAS') {
+        frame = facing === 1 ? 19 : 13;
+        y = baseY - 4;
+        scaleX = baseScale * 0.94;
+        scaleY = baseScale * 1.08;
+      } else if (stance === 'TANGKIS_KIRI') {
+        frame = facing === 1 ? 12 : 14;
+        x = baseX - 12;
+        y = baseY;
+        angle = -7;
+      } else if (stance === 'TANGKIS_KANAN') {
+        frame = facing === 1 ? 20 : 18;
+        x = baseX + 12;
+        y = baseY;
+        angle = 7;
+      } else if (stance === 'SERANG') {
+        frame = facing === 1 ? 21 : 15;
+        x = baseX + facing * 22;
+        y = baseY;
+        scaleX = baseScale * 1.12;
+        scaleY = baseScale * 0.94;
+        angle = facing * 10;
+      }
     }
 
     if (frame < sprite.texture.frameTotal) {
       sprite.setFrame(frame);
     }
+    sprite.setFlipX(flipX);
     sprite.setPosition(Math.round(x), Math.round(y));
     sprite.setScale(scaleX, scaleY);
     sprite.setAngle(angle);
@@ -865,7 +908,7 @@ export class SilekScene extends Phaser.Scene {
       : 'Latihan Silek belum tuntas. Berlatih lagi bersama Mak Sati!';
 
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'silek',
@@ -878,7 +921,7 @@ export class SilekScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();

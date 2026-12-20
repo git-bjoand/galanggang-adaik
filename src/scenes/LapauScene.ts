@@ -8,6 +8,7 @@ import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
 import { getNpcLocation } from '../data/npcSchedules';
 import type { NpcId } from '../data/npcProfiles';
 import { canStartActivity } from '../data/timeRules';
+import { hasKnownIdentity } from '../state/SocialState';
 
 interface LapauHotspot {
   id: 'tek_yanti' | 'npc' | 'exit';
@@ -70,7 +71,7 @@ export class LapauScene extends Phaser.Scene {
     super({ key: 'LapauScene' });
   }
 
-  create(): void {
+  create(data?: { fromKoa?: boolean }): void {
     this.transitioning = false;
     this.hotspots = [];
     this.nearestHotspot = null;
@@ -101,7 +102,7 @@ export class LapauScene extends Phaser.Scene {
     this.physics.add.collider(this.player, this.walls);
 
     // Play signature Lapau entry SFX (ediGodok.mp3) when entering Lapau
-    if (!audioEngine.isMuted() && this.cache.audio.exists('sfx-edi-godok')) {
+    if (!data?.fromKoa && this.isKoaTableReady() && !audioEngine.isMuted() && this.cache.audio.exists('sfx-edi-godok')) {
       this.lapauEntrySfx = this.sound.add('sfx-edi-godok', { volume: 0.72 });
       this.lapauEntrySfx.play();
     }
@@ -115,6 +116,13 @@ export class LapauScene extends Phaser.Scene {
         this.lapauEntrySfx = null;
       }
     });
+  }
+
+  private isKoaTableReady(): boolean {
+    return gameState.timeOfDay === 'MALAM' &&
+      (['datuak_rajo_mudo', 'mak_darman', 'mak_sati', 'uda_hendra'] as const).every(
+        (id) => getNpcLocation(id, gameState.timeOfDay, gameState.minuteOfDay) === 'lapau'
+      );
   }
 
   private addStaticCollider(x: number, y: number, w: number, h: number): void {
@@ -392,6 +400,7 @@ export class LapauScene extends Phaser.Scene {
   }
 
   update(_time: number, delta: number): void {
+    if (this.lapauEntrySfx?.isPlaying && (audioEngine.isMuted() || !this.isKoaTableReady())) this.lapauEntrySfx.stop();
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     if (this.isInputBlocked()) {
       this.input.keyboard?.resetKeys();
@@ -422,7 +431,8 @@ export class LapauScene extends Phaser.Scene {
     this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
 
     for (const npc of this.npcs) {
-      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'lapau';
+      const present =
+        getNpcLocation(npc.id as NpcId, gameState.timeOfDay, gameState.minuteOfDay) === 'lapau';
       npc.sprite.setVisible(present);
       if (!present) npc.label.setVisible(false);
     }
@@ -435,8 +445,10 @@ export class LapauScene extends Phaser.Scene {
       } else {
         this.facing = vy < 0 ? 'up' : 'down';
       }
-      this.player.anims.play(`rizal-walk-${this.facing}`, true);
-      if (sprinting) {
+      const blocked = (vx === 0 || (vx < 0 ? body.blocked.left : body.blocked.right)) &&
+        (vy === 0 || (vy < 0 ? body.blocked.up : body.blocked.down));
+      this.player.anims.play(`rizal-${blocked ? 'idle' : 'walk'}-${this.facing}`, true);
+      if (sprinting && !blocked) {
         gameState.consumeStamina((delta / 1000) * 10);
       }
     } else {
@@ -453,7 +465,7 @@ export class LapauScene extends Phaser.Scene {
         continue;
       }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
-      npc.label.setVisible(dist <= 66);
+      npc.label.setVisible(hasKnownIdentity(npc.id) && dist <= 66);
     }
 
     // Step-out exit check at bottom-center wooden door
@@ -466,7 +478,10 @@ export class LapauScene extends Phaser.Scene {
     let best: LapauHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
-      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'lapau') {
+      if (
+        h.npcId &&
+        getNpcLocation(h.npcId as NpcId, gameState.timeOfDay, gameState.minuteOfDay) !== 'lapau'
+      ) {
         continue;
       }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
@@ -478,9 +493,10 @@ export class LapauScene extends Phaser.Scene {
     this.nearestHotspot = best;
 
     if (best) {
-      this.promptText.setText(`[E] ${best.label}`);
+      this.promptText.setText(`[E] ${best.npcId && !hasKnownIdentity(best.npcId) ? 'Berkenalan' : best.label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
-      const px = Math.round(Phaser.Math.Clamp(best.x, 82, ROOM_W - 82));
+      const margin = Math.min(ROOM_W / 2, this.promptText.width / 2 + 9);
+      const px = Math.round(Phaser.Math.Clamp(best.x, margin, ROOM_W - margin));
       const py = Math.round(best.promptY ?? Math.max(14, best.y - 48));
       this.promptBox.setPosition(px, py);
       this.promptBox.setVisible(true);
@@ -531,10 +547,11 @@ export class LapauScene extends Phaser.Scene {
         const canSilek = h.npcId === 'mak_sati' && canStartActivity('silek', gameState).allowed;
         const canKoa =
           !canSilek &&
-          gameState.timeOfDay === 'MALAM' &&
+          this.isKoaTableReady() &&
+          (gameState.getQuestFlag('koa_tutorial_done') === true || h.npcId === 'datuak_rajo_mudo') &&
           (h.npcId === 'datuak_rajo_mudo' ||
             h.npcId === 'mak_darman' ||
-            h.npcId === 'uda_hendra');
+            h.npcId === 'uda_hendra' || h.npcId === 'mak_sati');
         const firstTimeKoa = gameState.getQuestFlag('koa_tutorial_done') !== true;
         const koaIntroLines =
           h.npcId === 'datuak_rajo_mudo' && firstTimeKoa

@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import firstHarvestVoiceUrl from '../../assets/audio/sfx/satoAngParid(sopan) .mp3?url';
 import { generateProceduralAssets } from '../graphics/ProceduralAssets';
 import { CHARACTER_IDS } from '../data/characters';
 
@@ -51,6 +52,7 @@ export class PreloadScene extends Phaser.Scene {
     });
 
     this.load.image('outdoor-map', 'assets/outdoor-map.png');
+    this.load.image('outdoor-map-clean', 'assets/outdoor-map.jpg');
     this.load.image('interior-rumah-gadang', 'assets/maps/interior-rumah-gadang.jpg');
     this.load.image('interior-surau', 'assets/maps/interior-surau.png');
     this.load.image('interior-lapau', 'assets/maps/interior-lapau.png');
@@ -61,6 +63,7 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('mukena-cream', 'assets/maps/mukena-cream.png');
     this.load.image('mukena-sage', 'assets/maps/mukena-sage.png');
     this.load.audio('sfx-edi-godok', 'assets/audio/sfx/ediGodok.mp3');
+    this.load.audio('sfx-first-harvest-voice', firstHarvestVoiceUrl);
     this.load.audio('ambient-water', 'assets/audio/bgm/suaraAir.mp3');
     this.load.image('dialog-rizal-neutral', 'assets/dialog/rizal/neutral.png');
     for (const id of CHARACTER_IDS) {
@@ -92,6 +95,14 @@ export class PreloadScene extends Phaser.Scene {
     this.load.spritesheet('tari-rizal-sheet', 'assets/tari/tari-rizal-sheet.png', {
       frameWidth: 64,
       frameHeight: 64,
+    });
+    this.load.spritesheet('silek-rizal', 'assets/silat/rizal-silat-sheet.png', {
+      frameWidth: 96,
+      frameHeight: 112,
+    });
+    this.load.spritesheet('silek-mak-sati', 'assets/silat/mak-sati-silat-sheet.png', {
+      frameWidth: 96,
+      frameHeight: 112,
     });
     this.load.spritesheet('tari-penari-sheet', 'assets/tari/tari-penari-sheet.png', {
       frameWidth: 64,

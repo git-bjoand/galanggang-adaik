@@ -4,13 +4,15 @@ const TALEMPONG_FREQS = [587.33, 659.25, 739.99, 880.0, 987.77, 1174.66];
 // Background music tracks (served from public/assets/audio/bgm)
 export const BGM_TRACKS = {
   nagari: 'assets/audio/bgm/bansi.mp3',
+  malam: 'assets/audio/bgm/suaraJangkrikMalam.mp3',
   silek: 'assets/audio/bgm/soundSIlat.mp3',
   pacu: 'assets/audio/bgm/soundPacuJawi.mp3',
   tari: 'assets/audio/bgm/tariGelombang.mp3',
   angin: 'assets/audio/bgm/suaroAngin.mp3',
 } as const;
 const BGM_TRACK_VOLUME: Record<keyof typeof BGM_TRACKS, number> = {
-  nagari: 0.38,
+  nagari: 0.2,
+  malam: 0.95,
   silek: 0.38,
   pacu: 0.38,
   tari: 0.5,
@@ -20,6 +22,7 @@ const BGM_TRACK_VOLUME: Record<keyof typeof BGM_TRACKS, number> = {
 // and is stopped when the chart ends.
 const BGM_TRACK_LOOP: Record<keyof typeof BGM_TRACKS, boolean> = {
   nagari: true,
+  malam: true,
   silek: true,
   pacu: true,
   tari: false,
@@ -37,8 +40,9 @@ const SFX_POOL_MAX = 6;
 
 // Continuous footstep loop played while the player character walks (WASD / arrows)
 const FOOTSTEP_TRACK = 'assets/audio/bgm/suaraKaki.mp3';
-const FOOTSTEP_VOLUME = 0.26;
+const FOOTSTEP_VOLUME = 0.55;
 const FOOTSTEP_SPRINT_RATE = 1.35;
+const FOOTSTEP_STOP_GRACE_MS = 90;
 
 // Calm nagari BGM motif (step -> pitchIdx or null) — fallback when the mp3 cannot play
 const BGM_MELODY: Array<number | null> = [
@@ -67,6 +71,7 @@ export class AudioEngine {
   private bgmAudioFailed = false;
   private footstepAudio: HTMLAudioElement | null = null;
   private footstepWanted = false;
+  private footstepStopTimer: ReturnType<typeof setTimeout> | null = null;
   private sfxPools = new Map<keyof typeof SFX_TRACKS, HTMLAudioElement[]>();
 
   private ensureContext(): AudioContext | null {
@@ -241,6 +246,21 @@ export class AudioEngine {
     this.startProceduralBgm();
   }
 
+  /** Start Nagari ambient BGM for the given phase: daytime bansi or night crickets. */
+  startNagariBgm(timeOfDay: 'PAGI' | 'SIANG' | 'SORE' | 'MALAM'): void {
+    this.startBgm(timeOfDay === 'MALAM' ? 'malam' : 'nagari');
+  }
+
+  /** Switch between daytime bansi and night crickets when timeOfDay changes without interrupting minigame BGM. */
+  syncNagariBgm(timeOfDay: 'PAGI' | 'SIANG' | 'SORE' | 'MALAM'): void {
+    if (!this.bgmWanted) return;
+    if (this.bgmTrack !== 'nagari' && this.bgmTrack !== 'malam') return;
+    const desired: BgmTrack = timeOfDay === 'MALAM' ? 'malam' : 'nagari';
+    if (this.bgmTrack !== desired) {
+      this.startBgm(desired);
+    }
+  }
+
   /**
    * Playback position of the currently loaded BGM track in milliseconds, or null
    * when no real track is loaded (procedural fallback / asset missing).
@@ -336,11 +356,16 @@ export class AudioEngine {
 
   /**
    * Start / stop the looping footstep track (suaraKaki.mp3) while the player
-   * walks. Calling this every frame is cheap: it only touches the element when
-   * the desired state changes.
+   * walks. Uses a short stop grace window so high-refresh displays (>60 Hz)
+   * where Phaser's 60 Hz fixed-step physics skips intermediate render frames
+   * don't pause/reset the audio every other frame.
    */
   setFootsteps(active: boolean, sprinting = false): void {
     if (active) {
+      if (this.footstepStopTimer !== null) {
+        clearTimeout(this.footstepStopTimer);
+        this.footstepStopTimer = null;
+      }
       if (!this.footstepAudio) {
         if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
         const audio = new Audio(FOOTSTEP_TRACK);
@@ -364,15 +389,14 @@ export class AudioEngine {
         });
       }
     } else {
-      this.footstepWanted = false;
-      if (this.footstepAudio && !this.footstepAudio.paused) {
-        this.footstepAudio.pause();
-        try {
-          this.footstepAudio.currentTime = 0;
-        } catch {
-          // Ignore reset errors before metadata is loaded.
+      if (!this.footstepWanted || this.footstepStopTimer !== null) return;
+      this.footstepStopTimer = setTimeout(() => {
+        this.footstepStopTimer = null;
+        this.footstepWanted = false;
+        if (this.footstepAudio && !this.footstepAudio.paused) {
+          this.footstepAudio.pause();
         }
-      }
+      }, FOOTSTEP_STOP_GRACE_MS);
     }
   }
 
@@ -388,9 +412,9 @@ export class AudioEngine {
     const t = Math.max(ctx.currentTime, when ?? ctx.currentTime);
     const freq =
       TALEMPONG_FREQS[
-        ((Math.floor(pitchIdx) % TALEMPONG_FREQS.length) +
-          TALEMPONG_FREQS.length) %
-          TALEMPONG_FREQS.length
+      ((Math.floor(pitchIdx) % TALEMPONG_FREQS.length) +
+        TALEMPONG_FREQS.length) %
+      TALEMPONG_FREQS.length
       ];
 
     // Bronze bonang fundamental + metallic overtone

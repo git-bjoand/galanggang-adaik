@@ -9,6 +9,14 @@ export const AFFECTION_MIN = 0;
 export const AFFECTION_MAX = 100;
 export const GREET_SOFT_CAP = 30;
 
+export function isFamilyNpc(npcId: string): boolean {
+  return npcId === 'anduang_ros' || npcId === 'datuak_rajo_mudo';
+}
+
+export function hasKnownIdentity(npcId: string): boolean {
+  return isFamilyNpc(npcId) || socialState.getState(npcId).hasMet;
+}
+
 export interface LocalGreetResult {
   friendship: number;
   scoreDelta: number;
@@ -26,6 +34,7 @@ export interface NpcSocialState {
   sukuRevealed: boolean;
   memories: string[];
   witnessedEvents: string[];
+  recentTurns?: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
 export type AttitudeTierId =
@@ -131,6 +140,7 @@ function createDefaultState(): NpcSocialState {
     sukuRevealed: false,
     memories: [],
     witnessedEvents: [],
+    recentTurns: [],
   };
 }
 
@@ -139,6 +149,7 @@ function cloneState(state: NpcSocialState): NpcSocialState {
     ...state,
     memories: [...state.memories],
     witnessedEvents: [...state.witnessedEvents],
+    recentTurns: state.recentTurns?.map((turn) => ({ ...turn })) ?? [],
   };
 }
 
@@ -173,6 +184,7 @@ function sanitizeState(raw: unknown): NpcSocialState {
         : 0,
     greetedToday: Boolean(obj.greetedToday),
     sukuRevealed: Boolean(obj.sukuRevealed),
+    recentTurns: Array.isArray(obj.recentTurns) ? obj.recentTurns.filter((turn) => turn && (turn.role === 'user' || turn.role === 'assistant') && typeof turn.content === 'string').slice(-8).map((turn) => ({ role: turn.role, content: turn.content.slice(0, 300) })) : [],
     memories: Array.isArray(obj.memories)
       ? obj.memories
           .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
@@ -243,13 +255,18 @@ class SocialStateManager {
 
   public getState(npcId: string): NpcSocialState {
     const existing = this.states.get(npcId);
-    return existing ? cloneState(existing) : createDefaultState();
+    const state = existing ? cloneState(existing) : createDefaultState();
+    if (isFamilyNpc(npcId)) {
+      state.friendship = state.affection = state.dailyGain = 0;
+      state.sukuRevealed = true;
+    }
+    return state;
   }
 
   public getAllStates(): Record<string, NpcSocialState> {
     const out: Record<string, NpcSocialState> = {};
-    for (const [npcId, state] of this.states.entries()) {
-      out[npcId] = cloneState(state);
+    for (const npcId of this.states.keys()) {
+      out[npcId] = this.getState(npcId);
     }
     return out;
   }
@@ -264,9 +281,23 @@ class SocialStateManager {
     return cloneState(entry);
   }
 
+  rememberConversation(npcId: string, player: string, reply: string): void {
+    const entry = this.ensureEntry(npcId);
+    entry.recentTurns = [...(entry.recentTurns ?? []), { role: 'user' as const, content: player.slice(0, 300) }, { role: 'assistant' as const, content: reply.slice(0, 300) }].slice(-8);
+    this.saveToStorage();
+  }
+
+  revealSuku(npcId: string): void {
+    if (!hasKnownIdentity(npcId) || getNpcProfile(npcId)?.sukuHidden) return;
+    const entry = this.ensureEntry(npcId);
+    entry.sukuRevealed = true;
+    this.saveToStorage();
+    this.emit(npcId, entry);
+  }
+
   public markGreeted(npcId: string): NpcSocialState {
     const entry = this.ensureEntry(npcId);
-    entry.hasMet = true;
+    if (!hasKnownIdentity(npcId)) return cloneState(entry);
     entry.greetedToday = true;
     this.saveToStorage();
     this.emit(npcId, entry);
@@ -297,7 +328,9 @@ class SocialStateManager {
       popupText = '-2.0';
     }
 
-    entry.hasMet = true;
+    if (!hasKnownIdentity(npcId) || isFamilyNpc(npcId) || entry.greetedToday) {
+      return { friendship: this.getState(npcId).friendship, scoreDelta: 0, popupText: '', isElder, state: this.getState(npcId) };
+    }
     entry.greetedToday = true;
     entry.friendship = roundOneDecimal(
       clamp(entry.friendship + scoreDelta, FRIENDSHIP_MIN, FRIENDSHIP_MAX)
@@ -318,13 +351,12 @@ class SocialStateManager {
     npcId: string,
     delta: number,
     memoryText?: string,
-    bypassDailyCap = true
+    bypassDailyCap = false
   ): NpcSocialState {
     const entry = this.ensureEntry(npcId);
-    if (!Number.isFinite(delta) || delta === 0) return cloneState(entry);
-
-    entry.hasMet = true;
-    const appliedDelta = bypassDailyCap ? delta : Math.max(0, Math.min(delta, 6 - entry.dailyGain));
+    if (!Number.isFinite(delta)) return this.getState(npcId);
+    const appliedDelta = !hasKnownIdentity(npcId) || isFamilyNpc(npcId)
+      ? 0 : bypassDailyCap ? delta : Math.min(delta, Math.max(0, 6 - entry.dailyGain));
     entry.friendship = roundOneDecimal(
       clamp(entry.friendship + appliedDelta, FRIENDSHIP_MIN, FRIENDSHIP_MAX)
     );
@@ -367,7 +399,7 @@ class SocialStateManager {
     const entry = this.ensureEntry(npcId);
     const profile = getNpcProfile(npcId);
 
-    entry.hasMet = res.hasMet ?? true;
+    // Only explicit introductions can reveal identity.
 
     if (typeof res.friendship === 'number' && Number.isFinite(res.friendship)) {
       entry.friendship = roundOneDecimal(clamp(res.friendship, FRIENDSHIP_MIN, FRIENDSHIP_MAX));
@@ -410,6 +442,10 @@ class SocialStateManager {
           entry.memories = entry.memories.slice(-MAX_MEMORIES_PER_NPC);
         }
       }
+    }
+
+    if (isFamilyNpc(npcId) || !entry.hasMet) {
+      entry.friendship = entry.affection = entry.dailyGain = 0;
     }
 
     this.saveToStorage();

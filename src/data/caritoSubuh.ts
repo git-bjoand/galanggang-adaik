@@ -275,6 +275,7 @@ export const CARITO_SUBUH_ENTRIES: CaritoSubuhEntry[] = [
 
 export function getCaritoForDay(day: number): CaritoSubuhEntry {
   const normalizedDay = Number.isFinite(day) ? Math.max(2, Math.floor(day)) : 2;
+  if (normalizedDay > 7) return CARITO_SUBUH_ENTRIES[normalizedDay < 15 ? 2 : normalizedDay < 22 ? 4 : 5];
   const idx = (normalizedDay - 2) % CARITO_SUBUH_ENTRIES.length;
   return CARITO_SUBUH_ENTRIES[idx];
 }

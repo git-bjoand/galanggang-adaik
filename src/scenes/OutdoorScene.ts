@@ -23,7 +23,7 @@ import {
 } from '../data/outdoorLayout';
 import { audioEngine } from '../audio/AudioEngine';
 import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
-import { getNpcLocation } from '../data/npcSchedules';
+import { getNpcLocation, type NpcLocationId } from '../data/npcSchedules';
 import { questState } from '../state/QuestState';
 import { DIALOGUES, type DialogLine } from '../data/dialogues';
 import {
@@ -41,10 +41,9 @@ import {
   type FacingDirection,
 } from '../ai/NpcWanderAI';
 import type { NpcId } from '../data/npcProfiles';
-import { socialState, type NpcSocialState } from '../state/SocialState';
+import { hasKnownIdentity, isFamilyNpc, socialState, type NpcSocialState } from '../state/SocialState';
 import {
   applyMainQuestRewards,
-  applySideQuestRewards,
   awardActivitySocialBonus,
 } from '../state/rewardHelpers';
 import { PrologueController, shouldRunPrologue } from './PrologueController';
@@ -121,7 +120,15 @@ interface NpcVisual {
   wasInGreetRange: boolean;
   lastGreetingText: string | null;
   lastGreetingAtMs: number;
+  scheduledLocation?: NpcLocationId;
+  doorway?: Point;
 }
+
+const NPC_DOORWAYS = {
+  rumah_gadang: LANDMARKS.rumahGadangReturn,
+  surau: LANDMARKS.surauReturn,
+  lapau: LANDMARKS.lapauReturn,
+};
 
 interface ActiveGreetingBubble {
   npc: NpcVisual;
@@ -269,6 +276,7 @@ export class OutdoorScene extends Phaser.Scene {
   private npcSipakLabel: Phaser.GameObjects.Text | null = null;
   private npcVisuals: NpcVisual[] = [];
   private waterwheelSprite: Phaser.GameObjects.Sprite | null = null;
+  private harvestGathering = false;
   private waterAmbientSound: Phaser.Sound.BaseSound | null = null;
 
   private atmosphere!: DayAtmosphereOverlay;
@@ -347,6 +355,7 @@ export class OutdoorScene extends Phaser.Scene {
     this.kincirHoldMs = 0;
     this.sipak = null;
     this.waterwheelSprite = null;
+    this.harvestGathering = false;
     this.npcSipakLabel = null;
     this.npcVisuals = [];
     this.activeGreeting = null;
@@ -369,6 +378,8 @@ export class OutdoorScene extends Phaser.Scene {
       .setOrigin(0, 0)
       .setDisplaySize(WORLD_SIZE, WORLD_SIZE)
       .setDepth(0);
+    // The original PNG contains the static wheel. Use the existing clean map patch beneath its animated sprite.
+    this.add.image(0, 0, 'outdoor-map-clean').setOrigin(0, 0).setCrop(80, 550, 94, 88).setDepth(1);
 
     this.loadMapGrids();
     this.buildStaticWalls();
@@ -573,13 +584,6 @@ export class OutdoorScene extends Phaser.Scene {
     }
 
     // 4. Waterfall cascade at sawah inlet
-    if (this.textures.exists('waterfall') && this.anims.exists('anim-waterfall')) {
-      this.add
-        .sprite(22, 610, 'waterfall')
-        .setOrigin(0, 0)
-        .setDepth(12)
-        .play('anim-waterfall');
-    }
 
     // 5. River polyline cumulative lengths & flowing ripples
     this.riverCumLens = [0];
@@ -971,13 +975,13 @@ export class OutdoorScene extends Phaser.Scene {
       'npc_sipak',
       LANDMARKS.npcSipak.x,
       LANDMARKS.npcSipak.y,
-      'rehan',
-      'Rehan'
+      'diki',
+      'Diki'
     );
     this.npcSipakSprite = sipakNpc.sprite;
     this.npcSipakLabel = sipakNpc.label;
     this.createNpcSprite('npc_pacu', LANDMARKS.npcPacu.x, LANDMARKS.npcPacu.y, 'mak_darman', 'Mak Darman');
-    this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'diki', 'Diki');
+    this.createNpcSprite('npc_landik', LANDMARKS.npcLandik.x, LANDMARKS.npcLandik.y, 'rehan', 'Rehan');
     this.createNpcSprite('npc_silek', LANDMARKS.npcSilek.x, LANDMARKS.npcSilek.y, 'mak_sati', 'Mak Sati');
     this.createNpcSprite('npc_intan', LANDMARKS.npcIntan.x, LANDMARKS.npcIntan.y, 'intan', 'Intan');
     this.createNpcSprite('npc_uda_hendra', LANDMARKS.npcUdaHendra.x, LANDMARKS.npcUdaHendra.y, 'uda_hendra', 'Uda Hendra');
@@ -992,6 +996,41 @@ export class OutdoorScene extends Phaser.Scene {
     this.createNpcSprite('npc_bagas', LANDMARKS.surauReturn.x - 26, LANDMARKS.surauReturn.y + 22, 'bagas', 'Bagas');
     this.createNpcSprite('npc_nisa', LANDMARKS.npcTari.x + 28, LANDMARKS.npcTari.y + 14, 'nisa', 'Nisa');
     this.createNpcSprite('npc_uni_fitri', LANDMARKS.lapauInteract.x - 56, LANDMARKS.lapauInteract.y - 6, 'uni_fitri', 'Uni Fitri');
+
+    const hairClip = this.add.rectangle(626, 468, 8, 4, 0xf3c18b).setStrokeStyle(1, 0x4e3220).setDepth(468).setVisible(false);
+    this.interactables.push({
+      id: 'quest_intan_clip', x: 626, y: 468, radius: 28, disabledDuringSipak: true,
+      getLabel: () => 'Ambil jepit rambut',
+      onInteract: () => {
+        if (!questState.markSideQuestReady('sq_intan_barang')) return;
+        hairClip.setVisible(false);
+        this.game.events.emit('ui:toast', 'Jepit rambut ketemu. Kembalikan ke Intan.', '#86efac');
+      },
+    });
+    this.interactables.push({
+      id: 'alek_nagari', x: LANDMARKS.defaultSpawn.x, y: LANDMARKS.defaultSpawn.y, radius: 44,
+      disabledDuringSipak: true, getLabel: () => 'Hadiri Alek Nagari',
+      onInteract: () => this.game.events.emit('ui:dialog', {
+        speaker: 'Alek Nagari', text: 'Warga berkumpul di halaman Rumah Gadang.',
+        lines: [
+          { speaker: 'Datuak Rajo Mudo', text: 'Alek Nagari kita mulai. Terima kasih untuk semua yang sudah bekerja, dari sawah sampai halaman ini.' },
+          { speaker: 'Rizal', text: 'Dulu aku cuma ingin cepat pulang. Sekarang aku tahu kenapa semua orang mau repot menyiapkannya.' },
+          { speaker: 'Anduang Ros', text: 'Lihatlah warga mulai menari. Duduk dulu, Ijal. Hari ini waktunya menikmati hasil kerja bersama.' },
+        ],
+        confirmLabel: 'Selesai Hadir', onConfirm: () => {
+          const done = questState.evaluateMainQuestTriggers({ day: gameState.day, storyEvent: 'alek' });
+          if (!done) return;
+          applyMainQuestRewards(done);
+          this.game.events.emit('ui:toast', 'Alek Nagari selesai. Temui Datuak besok.', '#86efac');
+        },
+      }),
+    });
+    const syncClip = () => {
+      hairClip.setVisible(questState.getSideQuestStatus('sq_intan_barang') === 'ACTIVE');
+    };
+    syncClip();
+    const unsubscribe = questState.onChange(syncClip);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, unsubscribe);
 
     // 1. Portal: Rumah Gadang
     this.interactables.push({
@@ -1031,7 +1070,7 @@ export class OutdoorScene extends Phaser.Scene {
           case 'PLANTED':
             return 'Sawah: Perlu Air (Kincir Air)';
           case 'WATERED':
-            return 'Sawah Terairi (Tidur/[P])';
+            return 'Sawah Terairi';
           case 'GROWING':
             return `Padi Tumbuh Hr ${gameState.paddyGrowthDay}/3`;
           case 'READY_TO_HARVEST':
@@ -1100,8 +1139,8 @@ export class OutdoorScene extends Phaser.Scene {
         this.tryLaunchActivity(
           'sipak_tekong',
           'SipakTekongThrowScene',
-          'Rehan',
-          'rehan',
+          'Diki',
+          'diki',
           'happy',
           'Ayo main Sipak Tekong! Lempar sendal ke tumpukan kaleng—yang berhasil merobohkan duluan jadi Pengumpet!',
           'Main!',
@@ -1163,10 +1202,10 @@ export class OutdoorScene extends Phaser.Scene {
         this.tryLaunchActivity(
           'landik',
           'LandikScene',
-          'Diki',
-          'diki',
+          'Rehan',
+          'rehan',
           'happy',
-          'Angin sore pas untuk adu layangan! Tahan Klik/[Spasi] untuk TARIK, lepas untuk ULUR agar benang tidak putus.',
+          'Angin sore pas. Klik tepat waktu, lalu ikuti jalur lenggok layangan dengan mouse.',
           'Adu Layangan!',
           DIALOGUES.npc_landik.lines
         ),
@@ -1333,7 +1372,6 @@ export class OutdoorScene extends Phaser.Scene {
     fallbackText: string
   ): void {
     audioEngine.sfxInteract();
-    socialState.markMet(npcId);
     const greetText = this.consumeGreetingContinuity(npcId);
     const lines: DialogLine[] | undefined = greetText
       ? [
@@ -1364,7 +1402,6 @@ export class OutdoorScene extends Phaser.Scene {
     audioEngine.sfxInteract();
     let greetText: string | null = null;
     if (npcId !== 'rizal') {
-      socialState.markMet(npcId);
       greetText = this.consumeGreetingContinuity(npcId);
     }
 
@@ -1510,7 +1547,7 @@ export class OutdoorScene extends Phaser.Scene {
     if (this.audioStarted) return;
     this.audioStarted = true;
     audioEngine.unlock();
-    audioEngine.startBgm();
+    audioEngine.startNagariBgm(gameState.timeOfDay);
   }
 
   private handleSipakThrowResult = (payload: { playerRole: SipakRole }): void => {
@@ -1549,9 +1586,7 @@ export class OutdoorScene extends Phaser.Scene {
       paddySold: params.paddySold,
     });
     for (const sq of doneSides) {
-      const extras = applySideQuestRewards(sq);
-      const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-      this.game.events.emit('ui:toast', `Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
+      this.game.events.emit('ui:toast', `Lapor tugas: ${sq.title}`, '#fde047');
     }
 
     if (relNotes.length > 0) {
@@ -1698,6 +1733,7 @@ export class OutdoorScene extends Phaser.Scene {
     const closedAt = Number(this.registry.get('uiModalClosedAt') ?? 0);
     return (
       this.transitioning ||
+      this.harvestGathering ||
       Boolean(this.prologue?.isActive) ||
       Boolean(this.registry.get('uiModalOpen')) ||
       Date.now() - closedAt < 180
@@ -1709,7 +1745,7 @@ export class OutdoorScene extends Phaser.Scene {
 
     const body = this.player.body as Phaser.Physics.Arcade.Body;
 
-    if (Phaser.Input.Keyboard.JustDown(this.keyF2)) {
+    if (import.meta.env.DEV && Phaser.Input.Keyboard.JustDown(this.keyF2)) {
       this.sipakDebugOn = !this.sipakDebugOn;
       this.game.events.emit(
         'ui:toast',
@@ -1732,7 +1768,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.kincirBarContainer.setVisible(false);
       audioEngine.setFootsteps(false);
       // Living world: talking NPC stops & faces Rizal while OTHER villagers keep wandering!
-      if (!this.transitioning && !this.sipak?.active && !this.prologue?.isActive) {
+      if (!this.transitioning && !this.harvestGathering && !this.sipak?.active && !this.prologue?.isActive) {
         this.updateLivingNpcs(time, delta, true);
       }
       return;
@@ -1774,8 +1810,11 @@ export class OutdoorScene extends Phaser.Scene {
       } else {
         this.facing = vy < 0 ? 'up' : 'down';
       }
-      this.player.anims.play(`rizal-walk-${this.facing}`, true);
-      if (sprinting) {
+      const blockedX = vx === 0 || (vx < 0 ? body.blocked.left : body.blocked.right);
+      const blockedY = vy === 0 || (vy < 0 ? body.blocked.up : body.blocked.down);
+      const blocked = blockedX && blockedY;
+      this.player.anims.play(`rizal-${blocked ? 'idle' : 'walk'}-${this.facing}`, true);
+      if (sprinting && !blocked) {
         gameState.consumeStamina((delta / 1000) * 12);
       }
     } else {
@@ -1822,11 +1861,14 @@ export class OutdoorScene extends Phaser.Scene {
     let bestDist = Infinity;
 
     for (const item of this.interactables) {
+      if (item.id === 'quest_intan_clip' && questState.getSideQuestStatus('sq_intan_barang') !== 'ACTIVE') continue;
+      if (item.id === 'alek_nagari' && questState.getActiveMainQuest(gameState.day)?.triggerType !== 'alek_ready') continue;
       if (this.sipak?.active && item.disabledDuringSipak) continue;
       const boundNpc = this.npcVisuals.find((n) => n.interactableId === item.id);
       if (boundNpc && !boundNpc.sprite.visible) continue;
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, item.x, item.y);
       if (d <= item.radius && d < bestDist) {
+        if (boundNpc && !hasLineOfSight(this.player, boundNpc, this.losGrid, TILE_SIZE)) continue;
         best = item;
         bestDist = d;
       }
@@ -1834,11 +1876,17 @@ export class OutdoorScene extends Phaser.Scene {
 
     this.nearestInteractable = best;
     if (best) {
-      this.promptText.setText(`[E] ${best.getLabel()}`);
+      const npc = this.npcVisuals.find((n) => n.interactableId === best.id);
+      const quest = questState.getActiveMainQuest(gameState.day);
+      const storyTarget = npc && (quest?.targetNpcIds?.includes(npc.npcId) ||
+        (npc.npcId === 'datuak_rajo_mudo' && (quest?.triggerType === 'alek_ready' || quest?.triggerType === 'epilog')));
+      const label = npc && !hasKnownIdentity(npc.npcId) ? 'Berkenalan' : best.getLabel();
+      this.promptText.setText(`[E] ${storyTarget ? 'Misi: ' : ''}${label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
       const isNpc = best.id.startsWith('npc_') || best.id === 'lapau';
       const yOffset = best.promptYOffset ?? (isNpc ? 56 : 44);
-      const px = Math.round(Phaser.Math.Clamp(best.x, 76, WORLD_SIZE - 76));
+      const margin = this.promptText.width / 2 + 9;
+      const px = Math.round(Phaser.Math.Clamp(best.x, margin, WORLD_SIZE - margin));
       const py = Math.round(Math.max(24, best.y - yOffset));
       this.promptBox.setPosition(px, py);
       this.promptBox.setVisible(true);
@@ -1857,7 +1905,7 @@ export class OutdoorScene extends Phaser.Scene {
       const suppressedByBubble =
         this.activeGreeting?.npc === npc ||
         this.reactionBubbles.some((rb) => rb.npc === npc);
-      npc.label.setVisible(dist <= 135 && !suppressedByPrompt && !suppressedByBubble);
+      npc.label.setVisible(hasKnownIdentity(npc.npcId) && dist <= 135 && !suppressedByPrompt && !suppressedByBubble);
     }
   }
 
@@ -1904,7 +1952,7 @@ export class OutdoorScene extends Phaser.Scene {
         this.spawnKincirSplashBurst();
         this.game.events.emit(
           'ui:toast',
-          'Kincir Air terbuka! Sawah terairi. Tidur di Surau atau tekan [P] agar padi tumbuh!',
+          'Kincir Air terbuka! Sawah terairi. Padi bertumbuh setiap hari.',
           '#81d4fa'
         );
       }
@@ -2038,7 +2086,7 @@ export class OutdoorScene extends Phaser.Scene {
     if (st === 'WATERED' || st === 'GROWING') {
       this.game.events.emit(
         'ui:toast',
-        `Padi sedang tumbuh (Hari ${gameState.paddyGrowthDay}/3). Tidur di Surau atau tekan [P] untuk percepat!`,
+        `Padi sedang tumbuh (Hari ${gameState.paddyGrowthDay}/3). Periksa lagi setelah tidur di Surau.`,
         '#c5e1a5'
       );
       return;
@@ -2053,17 +2101,71 @@ export class OutdoorScene extends Phaser.Scene {
         );
         return;
       }
-      gameState.consumeStamina(10);
-      gameState.addGabah(1);
-      gameState.setPaddyState('IDLE');
+      const harvest = gameState.harvestPaddy();
+      if (!harvest) {
+        this.game.events.emit('ui:toast', 'Butuh 10 stamina untuk panen.', '#ffcc80');
+        return;
+      }
       this.spawnFarmingBurst(0xffd54f, 10);
       audioEngine.sfxHarvest();
+      if (harvest === 'first') this.playFirstHarvestGathering();
       this.game.events.emit(
         'ui:toast',
         'Panen berhasil! +1 Gabah Padi. Bawa ke Rangkiang di timur laut!',
         '#ffe082'
       );
     }
+  }
+
+  private playFirstHarvestGathering(): void {
+    this.harvestGathering = true;
+    this.clearActiveGreetingWithoutPenalty();
+    const camera = this.cameras.main;
+    const cast = ['mak_darman', 'farel', 'bagas', 'rehan', 'diki'] as const;
+    const spots = [{ x: 220, y: 672 }, { x: 233, y: 708 }, { x: 227, y: 685 }, { x: 220, y: 728 }, { x: 247, y: 728 }];
+    const actors = cast.map((id, i) => {
+      const original = this.npcVisuals.find((npc) => npc.npcId === id);
+      original?.sprite.setVisible(false);
+      original?.label.setVisible(false);
+      const point = spots[i];
+      const actor = this.add.sprite(216 + i * 10, 746, id, 24).setOrigin(0.5, 1).setDepth(746);
+      actor.play(`${id}-walk-up`, true);
+      this.tweens.add({ targets: actor, ...point, duration: 640 + i * 90,
+        onUpdate: () => actor.setDepth(actor.y), onComplete: () => actor.play(`${id}-idle-left`, true) });
+      return actor;
+    });
+    camera.stopFollow();
+    camera.pan(214, 700, 780, 'Sine.easeInOut');
+    this.time.delayedCall(1050, () => {
+      const voice = !audioEngine.isMuted() && this.cache.audio.exists('sfx-first-harvest-voice')
+        ? this.sound.add('sfx-first-harvest-voice', { volume: 0.85 })
+        : null;
+      const stopVoice = () => voice?.destroy();
+      if (voice) this.events.once(Phaser.Scenes.Events.SHUTDOWN, stopVoice);
+      const resume = () => {
+        this.events.off(Phaser.Scenes.Events.SHUTDOWN, stopVoice);
+        stopVoice();
+        this.harvestGathering = false;
+        actors.forEach((actor) => actor.destroy());
+        camera.startFollow(this.player, true, 0.12, 0.12);
+      };
+      const darman = hasKnownIdentity('mak_darman') ? 'Mak Darman' : 'Petani';
+      this.game.events.emit('ui:dialog', {
+        speaker: 'Panen Pertama Rizal', text: 'Warga berkumpul di tepi sawah.',
+        lines: [
+          { speaker: 'Rizal', side: 'left', expression: 'happy', text: 'Akhirnya panen juga! Eh, kok pada datang?' },
+          { speaker: 'Warga', text: 'Sato ang, Parid!' },
+          { speaker: darman, expression: 'annoyed', text: 'Hoi! Jan barame-rame di petak! Padi nan alun disabik tu bisa tapijak!' },
+          { speaker: 'Rizal', side: 'left', expression: 'awkward', text: 'Maaf, Mak. Ayo minggir dulu, nanti kita angkat gabahnya bareng.' },
+          { speaker: darman, expression: 'neutral', text: 'Nah, bantu bawa hasil panen ka Rangkiang. Di jalan baru boleh ribut.' },
+        ],
+        onLine: (index: number) => {
+          if (index === 1) voice?.play();
+          else if (index > 1 && voice?.isPlaying) voice.stop();
+        },
+        confirmLabel: 'Lanjut', onConfirm: resume, onCancel: resume,
+      });
+    });
   }
 
   private spawnFarmingBurst(color: number, count: number): void {
@@ -2123,7 +2225,7 @@ export class OutdoorScene extends Phaser.Scene {
     audioEngine.sfxInteract();
     this.cameras.main.fadeOut(300, 12, 10, 8);
     this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-      this.scene.start(sceneKey);
+      this.scene.start(sceneKey, {});
     });
   }
 
@@ -2149,9 +2251,30 @@ export class OutdoorScene extends Phaser.Scene {
     const timeOfDay = gameState.timeOfDay;
 
     for (const npc of this.npcVisuals) {
-      const shouldBeOutdoor =
-        getNpcLocation(npc.npcId, timeOfDay) === 'outdoor' &&
-        !(this.sipak?.active && npc.npcId === 'rehan');
+      const location = getNpcLocation(npc.npcId, timeOfDay, gameState.minuteOfDay);
+      if (npc.scheduledLocation !== location) {
+        const previous = npc.scheduledLocation;
+        npc.scheduledLocation = location;
+        if (location === 'outdoor' && previous && previous !== 'outdoor') {
+          const door = NPC_DOORWAYS[previous];
+          npc.ai.setPosition(door.x, door.y);
+          npc.ai.setMeetupTarget(null);
+          npc.doorway = undefined;
+        } else if (previous === 'outdoor' && location !== 'outdoor') {
+          npc.doorway = NPC_DOORWAYS[location];
+          if (this.activeGreeting?.npc === npc) this.clearActiveGreetingWithoutPenalty();
+          npc.ai.setMeetupTarget(npc.doorway);
+        } else if (location !== 'outdoor' && npc.doorway) {
+          npc.doorway = NPC_DOORWAYS[location];
+          npc.ai.setMeetupTarget(npc.doorway);
+        }
+      }
+      if (npc.doorway && Phaser.Math.Distance.BetweenPoints(npc.ai.getPosition(), npc.doorway) <= 14) {
+        npc.doorway = undefined;
+        npc.ai.setMeetupTarget(null);
+      }
+      const shouldBeOutdoor = (location === 'outdoor' || Boolean(npc.doorway)) &&
+        !(this.sipak?.active && npc.npcId === 'diki');
       if (npc.sprite.visible !== shouldBeOutdoor) {
         npc.sprite.setVisible(shouldBeOutdoor);
         if (!shouldBeOutdoor) {
@@ -2213,7 +2336,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.playNpcAnim(npc, res.moving, res.facing);
 
       // Lapis 1 Greeting proximity evaluation (strictly disabled when inputBlocked or Sipak active)
-      if (!inputBlocked && !this.sipak?.active) {
+      if (!npc.doorway && !inputBlocked && !this.sipak?.active) {
         this.evaluateNpcGreetingProximity(npc, time, res.facingRad);
       }
     }
@@ -2258,7 +2381,8 @@ export class OutdoorScene extends Phaser.Scene {
 
     // Strict Lapis 1 rule: ONLY met NPCs who have not greeted today can trigger auto-greeting!
     const state = socialState.getState(npc.npcId);
-    if (!state.hasMet || state.greetedToday) return;
+    if (!state.hasMet || isFamilyNpc(npc.npcId) || state.greetedToday) return;
+    if (!hasLineOfSight(npc, this.player, this.losGrid, TILE_SIZE)) return;
 
     npc.lastApproachRollMs = nowMs;
     if (Math.random() < GREET_CHANCE) {
@@ -2623,7 +2747,7 @@ export class OutdoorScene extends Phaser.Scene {
       this.textures.exists('kaleng-fallen') ? 'kaleng-fallen' : 'kaleng-stack'
     );
 
-    const aiSprite = this.physics.add.sprite(aiStart.x, aiStart.y, 'rehan', 0);
+    const aiSprite = this.physics.add.sprite(aiStart.x, aiStart.y, 'diki', 0);
     aiSprite.setOrigin(0.5, 1);
     const aiBody = aiSprite.body as Phaser.Physics.Arcade.Body;
     aiBody.setSize(14, 10);
@@ -2779,9 +2903,9 @@ export class OutdoorScene extends Phaser.Scene {
           : res.vy < 0
             ? 'up'
             : 'down';
-      match.aiSprite.anims.play(`rehan-walk-${dir}`, true);
+      match.aiSprite.anims.play(`diki-walk-${dir}`, true);
     } else {
-      match.aiSprite.anims.play('rehan-idle', true);
+      match.aiSprite.anims.play('diki-idle', true);
     }
     match.aiSprite.setDepth(match.aiSprite.y);
 
@@ -3009,22 +3133,22 @@ export class OutdoorScene extends Phaser.Scene {
     const rewardLine = rewardRp > 0 ? ` Hadiah: +Rp ${rewardRp.toLocaleString('id-ID')}.` : '';
     const endLines = playerWon
       ? [
-          { speaker: 'Rehan', expression: 'surprised', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
+          { speaker: 'Diki', expression: 'surprised', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
           { speaker: 'Rizal', expression: 'confident', text: 'Alhamdulillah! Kerja sama kita lumayan rapi tadi.' },
-          { speaker: 'Rehan', expression: 'happy', text: 'Memang! Aku sudah bilang, kau bukan anak kota yang gampang kalah.' },
+          { speaker: 'Diki', expression: 'happy', text: 'Memang! Aku sudah bilang, kau bukan anak kota yang gampang kalah.' },
           { speaker: 'Rizal', expression: 'laugh', text: 'Lain kali kita main lagi. Tapi jangan sampai aku kalah telak.' },
-          { speaker: 'Rehan', expression: 'laugh', text: 'Siap! Tapi jangan salahkan aku kalau kalengnya roboh duluan lagi.' },
+          { speaker: 'Diki', expression: 'laugh', text: 'Siap! Tapi jangan salahkan aku kalau kalengnya roboh duluan lagi.' },
         ]
       : [
-          { speaker: 'Rehan', expression: 'sigh', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
-          { speaker: 'Rizal', expression: 'sigh', text: 'Hampir saja, Rehan. Lemparanku masih meleset dari kaleng.' },
-          { speaker: 'Rehan', expression: 'thinking', text: 'Tenang, Zal. Pegangan sendalmu kurang stabil, itu saja.' },
+          { speaker: 'Diki', expression: 'sigh', text: `${reason} Skor akhir: ${finalScore}.${rewardLine}` },
+          { speaker: 'Rizal', expression: 'sigh', text: 'Hampir saja, Diki. Lemparanku masih meleset dari kaleng.' },
+          { speaker: 'Diki', expression: 'thinking', text: 'Tenang, Zal. Pegangan sendalmu kurang stabil, itu saja.' },
           { speaker: 'Rizal', expression: 'thinking', text: 'Besok aku latihan lagi sebelum main.' },
-          { speaker: 'Rehan', expression: 'happy', text: 'Bagus! Aku tunggu tantanganmu, jangan sampai lupa!' },
+          { speaker: 'Diki', expression: 'happy', text: 'Bagus! Aku tunggu tantanganmu, jangan sampai lupa!' },
         ];
     this.game.events.emit('ui:dialog', {
       speaker: playerWon ? 'Menang Sipak Tekong!' : 'Sipak Tekong Selesai',
-      npcId: 'rehan',
+      npcId: 'diki',
       npcExpression: playerWon ? 'happy' : 'sigh',
       text: `${reason} Skor akhir: ${finalScore}.${rewardLine}`,
       lines: endLines,
@@ -3044,9 +3168,9 @@ export class OutdoorScene extends Phaser.Scene {
 
     if (restoreVisuals) {
       this.npcSipakSprite?.setVisible(true);
-      const rehanNpc = this.npcVisuals.find((n) => n.interactableId === 'npc_sipak');
-      if (rehanNpc && this.npcSipakSprite) {
-        rehanNpc.ai.setPosition(this.npcSipakSprite.x, this.npcSipakSprite.y);
+      const sipakNpc = this.npcVisuals.find((n) => n.interactableId === 'npc_sipak');
+      if (sipakNpc && this.npcSipakSprite) {
+        sipakNpc.ai.setPosition(this.npcSipakSprite.x, this.npcSipakSprite.y);
       }
       this.kalengSprite?.setTexture('kaleng-stack');
       this.promptBox?.setVisible(false);

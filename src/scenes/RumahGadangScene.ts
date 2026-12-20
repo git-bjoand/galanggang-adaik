@@ -9,8 +9,8 @@ import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
 import { getNpcLocation } from '../data/npcSchedules';
 import type { NpcId } from '../data/npcProfiles';
 import { questState } from '../state/QuestState';
-import { socialState } from '../state/SocialState';
-import { applyMainQuestRewards, applySideQuestRewards } from '../state/rewardHelpers';
+import { hasKnownIdentity, socialState } from '../state/SocialState';
+import { applyMainQuestRewards } from '../state/rewardHelpers';
 
 interface MuseumHotspot {
   id: string;
@@ -451,8 +451,10 @@ export class RumahGadangScene extends Phaser.Scene {
       } else {
         this.facing = vy < 0 ? 'up' : 'down';
       }
-      this.player.anims.play(`rizal-walk-${this.facing}`, true);
-      if (sprinting) {
+      const blocked = (vx === 0 || (vx < 0 ? body.blocked.left : body.blocked.right)) &&
+        (vy === 0 || (vy < 0 ? body.blocked.up : body.blocked.down));
+      this.player.anims.play(`rizal-${blocked ? 'idle' : 'walk'}-${this.facing}`, true);
+      if (sprinting && !blocked) {
         gameState.consumeStamina((delta / 1000) * 10);
       }
     } else {
@@ -464,14 +466,16 @@ export class RumahGadangScene extends Phaser.Scene {
 
     // Floating NPC name tags & schedule presence sync
     for (const npc of this.npcs) {
-      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'rumah_gadang';
+      const present =
+        getNpcLocation(npc.id as NpcId, gameState.timeOfDay, gameState.minuteOfDay) ===
+        'rumah_gadang';
       npc.sprite.setVisible(present);
       if (!present) {
         npc.label.setVisible(false);
         continue;
       }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
-      npc.label.setVisible(dist <= 58);
+      npc.label.setVisible(hasKnownIdentity(npc.id) && dist <= 58);
     }
 
     // Step-out exit check at bottom-center wooden door
@@ -484,7 +488,11 @@ export class RumahGadangScene extends Phaser.Scene {
     let best: MuseumHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
-      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'rumah_gadang') {
+      if (
+        h.npcId &&
+        getNpcLocation(h.npcId as NpcId, gameState.timeOfDay, gameState.minuteOfDay) !==
+          'rumah_gadang'
+      ) {
         continue;
       }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
@@ -496,9 +504,10 @@ export class RumahGadangScene extends Phaser.Scene {
     this.nearestHotspot = best;
 
     if (best) {
-      this.promptText.setText(`[E] ${best.label}`);
+      this.promptText.setText(`[E] ${best.npcId && !hasKnownIdentity(best.npcId) ? 'Berkenalan' : best.label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
-      const px = Math.round(Phaser.Math.Clamp(best.x, 82, ROOM_W - 82));
+      const margin = Math.min(ROOM_W / 2, this.promptText.width / 2 + 9);
+      const px = Math.round(Phaser.Math.Clamp(best.x, margin, ROOM_W - margin));
       const py = Math.round(best.promptY ?? Math.max(14, best.y - 48));
       this.promptBox.setPosition(px, py);
       this.promptBox.setVisible(true);
@@ -556,9 +565,7 @@ export class RumahGadangScene extends Phaser.Scene {
             cultureUnlocked: true,
           });
           for (const sq of doneSides) {
-            const extras = applySideQuestRewards(sq);
-            const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-            this.game.events.emit('ui:toast', `Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
+            this.game.events.emit('ui:toast', `Lapor tugas: ${sq.title}`, '#fde047');
           }
         }
         this.game.events.emit('ui:open-encyclopedia', h.cultureId);

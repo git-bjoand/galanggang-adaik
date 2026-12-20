@@ -380,7 +380,7 @@ export const NPC_PROFILES: Record<string, NpcProfile> = {
     age: 16,
     suku: 'Tanjung',
     homeLocation: 'Rumah 2 (Dekat Sawah) & Surau (Malam)',
-    role: 'Sahabat sebaya anak nagari, putra Mak Darman',
+    role: 'Sahabat sebaya anak nagari, putra Mak Darman dan lawan Malandik',
     addressRizal: 'Zal / Ang',
     isElder: false,
     isSasukuWithRizal: false,
@@ -396,9 +396,9 @@ export const NPC_PROFILES: Record<string, NpcProfile> = {
     emotionalTriggers:
       'TRIGGER WAJIB — MANGGIA NAMO APAK: "Darman" adalah nama AYAHMU sendiri (Mak Darman), BUKAN nama Rizal! Jika Rizal memanggil/menyebut "Darman", itu tradisi candaan akrab anak Minang mengejek teman dengan nama ayahnya — WAJIB tandai social_impact: "BANTER" (JANGAN PERNAH RUDE/HOSTILE!), ekspresi "annoyed" atau "laugh", dan balas dengan reaksi ngegas kocak menegur Rizal karena membawa-bawa nama ayahmu ("Woi! Jan baok-baok namo apak den, Zal!"). Aman diajak banter cowok. Sangat semangat diajak tanding Sipak Tekong, layangan, atau cerita Pacu Kabau ("WARM" + "happy"/"laugh").',
     relationshipArc:
-      '0-25: Heboh menantang anak kota adu cepat dan Sipak Tekong. 26-60: Akrab parah, suka saling ledek dan jajan bareng di Lapau. 61-100: Menganggap Rizal benar-benar seperti saudara sendiri yang selalu dibelanya.',
+      '0-25: Menantang anak kota adu lenggok layangan. 26-60: Akrab, suka saling ledek dan jajan di Lapau. 61-100: Menganggap Rizal seperti saudara sendiri.',
     sampleLines: [
-      'Oi Zal! Jangan cuma bengong di jalan, sore nanti tanding Sipak Tekong lagi — kali ini aku yang menang!',
+      'Oi Zal! Sore nanti adu lenggok layangan. Kali ini coba ikuti anginnya, jangan buru-buru!',
       'WOI! Jan bawa-bawa namo apak den, Zal! Awas ang yo, beko den incar duluan di lapangan, hahaha!',
       'Habis bantu Apak di sawah langsung gas main — biar badan kuat kayak kerbau Pacu Kabau!',
     ],
@@ -444,7 +444,7 @@ export const NPC_PROFILES: Record<string, NpcProfile> = {
     age: 12,
     suku: 'Sikumbang',
     homeLocation: 'Rumah 1 (Kiri Tengah) & Surau (Malam)',
-    role: 'Adik bungsu Uni Fitri & Intan, jagoan layangan',
+    role: 'Adik bungsu Uni Fitri dan Intan, jagoan Sipak Tekong',
     addressRizal: 'Bang Rizal / Bang Zal',
     isElder: false,
     isSasukuWithRizal: false,
@@ -462,7 +462,7 @@ export const NPC_PROFILES: Record<string, NpcProfile> = {
     relationshipArc:
       '0-25: Bocil berisik yang pamer layangan dan penasaran dengan anak kota. 26-60: Mengidolakan Rizal sebagai abang kota yang keren. 61-100: Sangat setia mengikuti Rizal, walau mulut polosnya tetap kadang membocorkan gosip ke Uni Fitri.',
     sampleLines: [
-      'Bang Rizal! Lihat layangan aku dong, benang gelasannya baru lho — Rehan aja kemarin kalah putus!',
+      'Bang Rizal! Tumpukan kaleng sudah siap. Nanti aku yang lempar dulu, ya!',
       'Eh Bang, tadi Kak Intan senyum-senyum sendiri pas Uni Fitri nyebut nama Abang... EH JANGAN BILANG KAK INTAN AKU CERITA YA!',
       'Seriusan di Jakarta gedungnya lebih tinggi dari bukit di belakang nagari, Bang?! Keren banget!',
     ],

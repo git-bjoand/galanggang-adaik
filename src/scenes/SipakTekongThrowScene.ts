@@ -83,7 +83,7 @@ export class SipakTekongThrowScene extends Phaser.Scene {
   private canShadow!: Phaser.GameObjects.Ellipse;
   private sandalSprite!: Phaser.GameObjects.Image;
   private sandalShadow!: Phaser.GameObjects.Ellipse;
-  private rehanSprite?: Phaser.GameObjects.Sprite;
+  private dikiSprite?: Phaser.GameObjects.Sprite;
   private farelSprite?: Phaser.GameObjects.Sprite;
   private dynamicGraphics!: Phaser.GameObjects.Graphics;
   private handGraphics!: Phaser.GameObjects.Graphics;
@@ -432,16 +432,15 @@ export class SipakTekongThrowScene extends Phaser.Scene {
   }
 
   private buildMidgroundProps(): void {
-    // Rehan (keeper/rival) & Farel (spectator) on the lapangan around the tin cans!
-    if (this.textures.exists('rehan')) {
+    if (this.textures.exists('diki')) {
       this.add.ellipse(this.canX + 86, this.canY + 14, 24, 7, 0x3b2414, 0.42).setDepth(5);
-      this.rehanSprite = this.add
-        .sprite(this.canX + 86, this.canY + 16, 'rehan', 24)
+      this.dikiSprite = this.add
+        .sprite(this.canX + 86, this.canY + 16, 'diki', 24)
         .setOrigin(0.5, 1)
         .setScale(1.32)
         .setDepth(6);
       this.add
-        .text(this.canX + 86, this.canY - 48, 'Rehan', {
+        .text(this.canX + 86, this.canY - 48, 'Diki', {
           fontFamily: 'monospace',
           fontSize: '9px',
           fontStyle: 'bold',
@@ -736,7 +735,7 @@ export class SipakTekongThrowScene extends Phaser.Scene {
     } else {
       this.turnBadgeBg.setFillStyle(0x7c231c, 1).setStrokeStyle(1, 0xf29f6d);
       this.turnBadgeText.setText('GILIRAN REHAN').setColor('#ffece4');
-      this.hintText.setText('Rehan sedang membidik tumpukan kaleng...').setColor('#e3b79a');
+      this.hintText.setText('Diki membidik tumpukan kaleng...').setColor('#e3b79a');
     }
   }
 
@@ -862,10 +861,9 @@ export class SipakTekongThrowScene extends Phaser.Scene {
       this.cameras.main.shake(210, 0.014);
       this.showFeedback('KENA TELAK! KALENG BERHAMBURAN!', '#6eff9d');
 
-      // Rehan & Farel jump in reaction
-      if (this.rehanSprite) {
+      if (this.dikiSprite) {
         this.tweens.add({
-          targets: this.rehanSprite,
+          targets: this.dikiSprite,
           y: this.canY + 4,
           duration: 130,
           yoyo: true,
@@ -1194,7 +1192,7 @@ export class SipakTekongThrowScene extends Phaser.Scene {
     } else {
       title.setText('KAMU JADI PENCARI!').setColor('#ff9b6a');
       sub.setText(
-        'Rehan merobohkan kaleng! Tunggu 8 detik, lalu kejar dan tangkap lawan dengan [E].'
+        'Diki merobohkan kaleng! Tunggu 8 detik, lalu kejar dan tangkap lawan dengan [E].'
       );
     }
 

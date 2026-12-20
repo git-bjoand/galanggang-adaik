@@ -35,16 +35,16 @@ export const DIALOGUES: Record<string, DialogueScript> = {
     ],
   },
 
-  // 7. Sipak Tekong — Rehan
+  // 7. Sipak Tekong
   npc_sipak: {
-    npcId: 'rehan',
+    npcId: 'diki',
     lines: [
-      { speaker: 'Rizal', expression: 'neutral', text: 'Rehan! Tumpukan kaleng ini buat apa?' },
-      { speaker: 'Rehan', expression: 'happy', text: 'Sipak Tekong, Zal! Lempar sendal ke tumpukan kaleng itu.' },
+      { speaker: 'Rizal', expression: 'neutral', text: 'Diki! Tumpukan kaleng ini buat apa?' },
+      { speaker: 'Diki', expression: 'happy', text: 'Sipak Tekong, Bang! Lempar sendal ke tumpukan kaleng itu.' },
       { speaker: 'Rizal', expression: 'thinking', text: 'Yang berhasil merobohkan duluan jadi Pengumpet, ya?' },
-      { speaker: 'Rehan', expression: 'laugh', text: 'Tepat! Yang kalah jadi Pencari dan harus ngumpet di nagari.' },
+      { speaker: 'Diki', expression: 'laugh', text: 'Iya! Yang satu lagi jadi pencari. Jangan intip saat hitung, Bang!' },
       { speaker: 'Rizal', expression: 'confident', text: 'Boleh juga. Lemparanku lumayan jauh, kok.' },
-      { speaker: 'Rehan', expression: 'happy', text: 'Ayo main! Jangan sampai kalah sama anak kota!' },
+      { speaker: 'Diki', expression: 'happy', text: 'Ayo, Bang. Farel sudah nunggu di lapangan!' },
     ],
   },
 
@@ -74,16 +74,16 @@ export const DIALOGUES: Record<string, DialogueScript> = {
     ],
   },
 
-  // 10. Malandik — Diki
+  // 10. Malandik
   npc_landik: {
-    npcId: 'diki',
+    npcId: 'rehan',
     lines: [
-      { speaker: 'Rizal', expression: 'neutral', text: 'Diki! Layanganmu bagus sekali.' },
-      { speaker: 'Diki', expression: 'happy', text: 'Bang Rizal! Ini layangan baru, mau ikut adu Malandik?' },
-      { speaker: 'Rizal', expression: 'thinking', text: 'Adu layangan? Bagaimana aturan mainnya?' },
-      { speaker: 'Diki', expression: 'laugh', text: 'Tahan klik atau [Spasi] untuk TARIK, lepas untuk ULUR.' },
-      { speaker: 'Rizal', expression: 'surprised', text: 'Kalau benangnya ditarik terlalu kencang?' },
-      { speaker: 'Diki', expression: 'happy', text: 'Benangnya putus, Bang! Angin sore ini pas untuk Malandik.' },
+      { speaker: 'Rizal', expression: 'neutral', text: 'Rehan, kok bisa layanganmu berbelok sehalus itu?' },
+      { speaker: 'Rehan', expression: 'happy', text: 'Itu yang dinilai, Zal. Layangan paling luwes menang.' },
+      { speaker: 'Rizal', expression: 'thinking', text: 'Mulainya kapan?' },
+      { speaker: 'Rehan', expression: 'laugh', text: 'Klik saat lingkarannya pas. Tahan klik dan ikuti titik di jalur sampai ujung.' },
+      { speaker: 'Rizal', expression: 'surprised', text: 'Kalau satu lenggok meleset?' },
+      { speaker: 'Rehan', expression: 'happy', text: 'Lanjut saja. Masih ada lenggok berikutnya.' },
     ],
   },
 
@@ -126,7 +126,7 @@ export const DIALOGUES: Record<string, DialogueScript> = {
   // Surau — Papan Latihan Silek
   surau_silek_info: {
     lines: [
-      { speaker: 'Papan Latihan Silek', text: 'Papan jadwal bertuliskan: LATIHAN SILEK - setiap sore di halaman Surau.' },
+      { speaker: 'Papan Latihan Silek', text: 'Papan jadwal bertuliskan: LATIHAN SILEK - malam pukul 18:30–20:00 di halaman Surau (selepas 20:00 Mak Sati di Lapau).' },
       { speaker: 'Rizal', expression: 'thinking', text: 'Mak Sati pasti sudah menunggu di halaman depan.' },
       { speaker: 'Papan Latihan Silek', text: 'Latihan dimulai dari kuda-kuda, lalu tangkisan, dan serangan.' },
       { speaker: 'Rizal', expression: 'confident', text: 'Aku harus rajin berlatih kalau mau menguasai silek Minang.' },

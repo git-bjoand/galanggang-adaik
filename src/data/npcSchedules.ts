@@ -48,10 +48,29 @@ export const NPC_LOCATION_SCHEDULE: Readonly<Record<NpcId, Readonly<Record<TimeO
   nadya: { PAGI: 'outdoor', SIANG: 'outdoor', SORE: 'outdoor', MALAM: 'outdoor' },
 };
 
-export function getNpcLocation(npcId: NpcId, timeOfDay: TimeOfDay): NpcLocationId {
+/** Mak Sati stays in front of Surau for Latihan Silek (18:30–19:59), then moves to Lapau at 20:00+. */
+export const MAK_SATI_LAPAU_MINUTE = 20 * 60;
+
+export function getNpcLocation(
+  npcId: NpcId,
+  timeOfDay: TimeOfDay,
+  minuteOfDay?: number,
+): NpcLocationId {
+  if (
+    npcId === 'mak_sati' &&
+    timeOfDay === 'MALAM' &&
+    minuteOfDay !== undefined &&
+    minuteOfDay < MAK_SATI_LAPAU_MINUTE
+  ) {
+    return 'outdoor';
+  }
   return NPC_LOCATION_SCHEDULE[npcId]?.[timeOfDay] ?? 'outdoor';
 }
 
-export function getNpcsAtLocation(location: NpcLocationId, timeOfDay: TimeOfDay): NpcId[] {
-  return ALL_NPC_IDS.filter((id) => getNpcLocation(id, timeOfDay) === location);
+export function getNpcsAtLocation(
+  location: NpcLocationId,
+  timeOfDay: TimeOfDay,
+  minuteOfDay?: number,
+): NpcId[] {
+  return ALL_NPC_IDS.filter((id) => getNpcLocation(id, timeOfDay, minuteOfDay) === location);
 }

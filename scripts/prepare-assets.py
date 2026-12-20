@@ -15,11 +15,13 @@ OUT_ANIM = OUT_ASSETS / "anim"
 OUT_OCCLUDERS = OUT_ASSETS / "occluders"
 OUT_CHARACTERS = OUT_ASSETS / "characters"
 OUT_DIALOG = OUT_ASSETS / "dialog"
+OUT_SILAT = OUT_ASSETS / "silat"
 OUT_ASSETS.mkdir(parents=True, exist_ok=True)
 OUT_ANIM.mkdir(parents=True, exist_ok=True)
 OUT_OCCLUDERS.mkdir(parents=True, exist_ok=True)
 OUT_CHARACTERS.mkdir(parents=True, exist_ok=True)
 OUT_DIALOG.mkdir(parents=True, exist_ok=True)
+OUT_SILAT.mkdir(parents=True, exist_ok=True)
 
 
 def detect_bands(mask: np.ndarray, min_gap: int = 5, min_span: int = 20) -> list[tuple[int, int]]:
@@ -123,9 +125,67 @@ def prepare_dialog_portraits(max_height: int = 640) -> None:
     print(f"Saved {count} dialog portraits under {OUT_DIALOG}")
 
 
+def prepare_silat_sheets() -> None:
+    silat_root = ROOT / "assets" / "silat"
+    specs = [
+        (silat_root / "rizalSilat.png", OUT_SILAT / "rizal-silat-sheet.png"),
+        (silat_root / "makSatiSilat.png", OUT_SILAT / "mak-sati-silat-sheet.png"),
+    ]
+    cell_w, cell_h = 96, 112
+    max_w, max_h = 90, 104
+
+    loaded: list[tuple[Path, np.ndarray, list[tuple[int, int]]]] = []
+    global_max_h = 1
+    global_max_w = 1
+    for src_path, out_path in specs:
+        arr = np.array(Image.open(src_path).convert("RGBA"))
+        alpha = arr[:, :, 3] > 10
+        row_bands = detect_bands(alpha.any(axis=1))
+        col_bands = detect_bands(alpha.any(axis=0))
+        if len(row_bands) != 1 or len(col_bands) != 6:
+            raise RuntimeError(
+                f"{src_path}: expected 1x6 silat poses, got {len(row_bands)}x{len(col_bands)}"
+            )
+        y0, y1 = row_bands[0]
+        global_max_h = max(global_max_h, y1 - y0 + 1)
+        for x0, x1 in col_bands:
+            global_max_w = max(global_max_w, x1 - x0 + 1)
+        loaded.append((out_path, arr, col_bands))
+
+    uniform_scale = min(max_w / global_max_w, max_h / global_max_h)
+
+    for out_path, arr, col_bands in loaded:
+        sheet = Image.new("RGBA", (cell_w * 6, cell_h), (0, 0, 0, 0))
+        for c, (x0, x1) in enumerate(col_bands):
+            patch = arr[:, x0 : x1 + 1]
+            pa = patch[:, :, 3] > 10
+            py = np.where(pa.any(axis=1))[0]
+            px = np.where(pa.any(axis=0))[0]
+            if len(py) == 0 or len(px) == 0:
+                continue
+            cropped = Image.fromarray(
+                patch[py[0] : py[-1] + 1, px[0] : px[-1] + 1], mode="RGBA"
+            )
+            cw, ch = cropped.size
+            nw = max(1, int(round(cw * uniform_scale)))
+            nh = max(1, int(round(ch * uniform_scale)))
+            resized = cropped.resize((nw, nh), Image.Resampling.LANCZOS)
+            r_arr = np.array(resized)
+            r_arr[:, :, 3] = np.where(r_arr[:, :, 3] >= 110, 255, 0)
+            clean = Image.fromarray(r_arr, mode="RGBA")
+            dest_x = c * cell_w + (cell_w - nw) // 2
+            dest_y = cell_h - 2 - nh
+            sheet.paste(clean, (dest_x, dest_y), clean)
+
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        sheet.save(out_path)
+        print(f"Saved {out_path} ({sheet.size})")
+
+
 def prepare_character_sheet() -> None:
     prepare_all_character_sheets()
     prepare_dialog_portraits()
+    prepare_silat_sheets()
 
 
 def dilate_mask(mask: np.ndarray, radius: int = 1) -> np.ndarray:
@@ -837,11 +897,14 @@ def generate_occluders(cleaned_map: Image.Image) -> None:
 
 
 if __name__ == "__main__":
-    prepare_character_sheet()
-    if "--characters-only" not in sys.argv:
-        cleaned_map = prepare_outdoor_map()
-        generate_flag_indo_sheet()
-        generate_marawa_sheets()
-        generate_waterwheel_sheet()
-        generate_waterfall_sheet()
-        generate_occluders(cleaned_map)
+    if "--silat-only" in sys.argv:
+        prepare_silat_sheets()
+    else:
+        prepare_character_sheet()
+        if "--characters-only" not in sys.argv:
+            cleaned_map = prepare_outdoor_map()
+            generate_flag_indo_sheet()
+            generate_marawa_sheets()
+            generate_waterwheel_sheet()
+            generate_waterfall_sheet()
+            generate_occluders(cleaned_map)

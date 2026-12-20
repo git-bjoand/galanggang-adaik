@@ -33,6 +33,8 @@ import {
   FRIENDSHIP_MAX,
   FRIENDSHIP_MIN,
   getFriendshipBehaviorTier,
+  hasKnownIdentity,
+  isFamilyNpc,
   socialState,
   type NpcSocialState,
 } from '../state/SocialState';
@@ -74,6 +76,7 @@ export interface DialogPayload {
   confirmLabel?: string;
   onConfirm?: () => void;
   onCancel?: () => void;
+  onLine?: (index: number) => void;
   npcId?: CharacterId;
   npcExpression?: string;
   playerExpression?: string;
@@ -499,9 +502,10 @@ export class UIScene extends Phaser.Scene {
       this.dayTimeText,
       skipTimeBtn.container,
       checklistBtn.container,
-      paddyBtn.container,
       muteBtn.container,
     ]);
+    if (import.meta.env.DEV) this.hudRoot.add(paddyBtn.container);
+    else paddyBtn.container.destroy();
   }
 
   private makeButton(
@@ -1164,7 +1168,7 @@ export class UIScene extends Phaser.Scene {
             } else if (key === 'Enter') {
               chatOverlay.focusInput();
             } else {
-              this.closeDialog(false);
+              this.closeDialog(true);
             }
           } else {
             this.closeDialog(true);
@@ -1351,6 +1355,7 @@ export class UIScene extends Phaser.Scene {
   }
 
   private triggerDebugPaddy(): void {
+    if (!import.meta.env.DEV) return;
     const st = gameState.paddyState;
     if (st === 'IDLE' || st === 'PLOWED' || st === 'PLANTED') {
       this.showToast('Tanam bibit & buka Kincir Air di sawah dulu!', '#ffcc80');
@@ -1628,7 +1633,7 @@ export class UIScene extends Phaser.Scene {
     void this.dialogLastLlmMode;
 
     // Suku badge (Nadya pre-reveal: ???, post-reveal: Chaniago (Sasuku))
-    if (profile.sukuHidden && !state.sukuRevealed) {
+    if (!state.sukuRevealed) {
       this.dialogSukuText.setText('Suku: ???');
       this.dialogSukuText.setColor('#cbd5e1');
       this.dialogSukuBg.setFillStyle(0x1f2733, 0.96);
@@ -1645,6 +1650,10 @@ export class UIScene extends Phaser.Scene {
       this.dialogSukuBg.setStrokeStyle(1, 0xd9a441);
     }
     this.updateSpeakerTagWidth();
+    const showRel = hasKnownIdentity(npcId) && !isFamilyNpc(npcId);
+    for (const item of this.dialogSocialGroup.list.slice(2, 8)) {
+      if (item instanceof Phaser.GameObjects.Text || item instanceof Phaser.GameObjects.Shape) item.setVisible(showRel);
+    }
 
     // Attitude tier
     const tier = socialState.getAttitudeTier(state.friendship);
@@ -1666,7 +1675,7 @@ export class UIScene extends Phaser.Scene {
     this.dialogFriendVal.setColor(state.friendship < 0 ? '#fca5a5' : '#f8f1e5');
 
     // Affection bar (only if romanceable && !sukuRevealed)
-    const showAffection = profile.romanceable && !state.sukuRevealed;
+    const showAffection = showRel && profile.romanceable && !(profile.sukuHidden && state.sukuRevealed);
     this.dialogAffectionGroup.setVisible(showAffection);
     if (showAffection) {
       const affPct = Phaser.Math.Clamp(state.affection / 100, 0, 1);
@@ -1689,7 +1698,7 @@ export class UIScene extends Phaser.Scene {
       }
     } else {
       const behaviorTier = getFriendshipBehaviorTier(state.friendship);
-      this.dialogAiStatusText.setText(behaviorTier.label);
+      this.dialogAiStatusText.setText(showRel ? (npcId === 'mak_sati' ? 'Guru Silek' : behaviorTier.label) : '');
       this.dialogAiStatusText.setColor(
         state.friendship <= -26
           ? '#fca5a5'
@@ -1721,7 +1730,7 @@ export class UIScene extends Phaser.Scene {
       });
     }
 
-    if (payload.onConfirm) {
+    if (payload.onConfirm && !hasMoreLines) {
       chips.push({
         label: payload.confirmLabel ?? 'Mulai',
         variant: 'primary',
@@ -1733,7 +1742,44 @@ export class UIScene extends Phaser.Scene {
     }
 
     // Non-spoiler topic suggestions unlocked by friendship tier (no Tanya Suku button for Nadya!)
-    if (state.friendship >= 50 && npcId !== 'nadya') {
+    const getFriendship = (id: string) => socialState.getState(id).friendship;
+    if (!hasMoreLines && hasKnownIdentity(npcId)) {
+      const ready = SIDE_QUESTS.find((q) => q.npcId === npcId && questState.getSideQuestStatus(q.id) === 'READY');
+      if (ready) chips.push({
+        label: 'Lapor Tugas', variant: 'primary', onClick: () => {
+          const done = questState.completeSideQuest(ready.id);
+          if (!done) return;
+          const rewards = applySideQuestRewards(done);
+          this.showToast(`Tugas selesai: ${done.title} ${rewards.join(', ')}`, '#fde047');
+          this.syncNpcDockChips();
+        },
+      });
+      if (npcId === 'uni_fitri' && questState.getSideQuestStatus('sq_tekyanti_antar') === 'ACTIVE') {
+        chips.push({ label: 'Serahkan Nasi Kapau', variant: 'primary', onClick: () => {
+          questState.markSideQuestReady('sq_tekyanti_antar');
+          this.showToast('Pesanan diterima. Kembali ke penjual Lapau.', '#86efac');
+          this.syncNpcDockChips();
+        } });
+      }
+      const offer = questState.getAvailableSideQuests(gameState.day, getFriendship)
+        .find((q) => q.npcId === npcId && questState.getSideQuestStatus(q.id) === 'AVAILABLE');
+      if (offer) chips.push({
+        label: 'Tanya Tugas',
+        variant: 'secondary',
+        onClick: () => this.openDialog({
+          speaker: payload.speaker,
+          npcId,
+          text: offer.description,
+          confirmLabel: 'Terima Tugas',
+          onConfirm: () => {
+            if (questState.acceptSideQuest(offer.id, gameState.day, getFriendship)) {
+              this.showToast(`Tugas diterima: ${offer.title}`, '#fde047');
+            }
+          },
+        }),
+      });
+    }
+    if (hasKnownIdentity(npcId) && !isFamilyNpc(npcId) && state.friendship >= 50 && npcId !== 'nadya') {
       chips.push({
         label: 'Cerita Keluarga & Adat',
         variant: 'secondary',
@@ -2008,10 +2054,11 @@ export class UIScene extends Phaser.Scene {
     this.cancelDialogChatActivity();
     this.caritoState = null;
 
+    payload = { ...payload };
     this.currentDialog = payload;
     this.dialogLines =
       payload.lines && payload.lines.length > 0
-        ? payload.lines
+        ? [...payload.lines]
         : [{ speaker: payload.speaker, text: payload.text }];
     this.dialogLineIndex = 0;
     this.dialogRequestSeq += 1;
@@ -2024,11 +2071,18 @@ export class UIScene extends Phaser.Scene {
 
     if (validNpcId) {
       const priorState = socialState.getState(validNpcId);
-      const alreadyMet = priorState.hasMet;
+      this.dialogSessionHistory = priorState.recentTurns ?? [];
+      const alreadyMet = hasKnownIdentity(validNpcId);
       const profile = getNpcProfile(validNpcId);
+      if (!alreadyMet && profile) {
+        this.dialogLines = [
+          { speaker: 'Rizal', text: 'Permisi. Aku Rizal, baru pulang ka nagari.', side: 'left' },
+          { speaker: '???', text: `Oh, cucu Anduang Ros? Kenalin, aku ${profile.name}.`, side: 'right' },
+          ...this.dialogLines,
+        ];
+      }
       // Do not replay multi-line introduction dialogs every time after the first meeting
       if (alreadyMet && !payload.onConfirm && payload.lines && payload.lines.length > 2 && profile) {
-        const lastMem = priorState.memories[priorState.memories.length - 1];
         const tod = gameState.timeOfDay;
         const callName =
           validNpcId === 'datuak_rajo_mudo' ||
@@ -2048,9 +2102,9 @@ export class UIScene extends Phaser.Scene {
             ? profile.isElder
               ? `Ya, ada perlu apa, ${callName}? Singkat saja.`
               : `Ya, ${callName}? Jangan berlama-lama kalau nggak penting.`
-            : lastMem
-              ? `Eh ${callName}, ketemu lagi di ${tod.toLowerCase()} hari! Masih ingat obrolan kita soal "${lastMem.slice(0, 58)}"? Ada yang mau diceritakan?`
-              : profile.greetingLocal || `Halo lagi, ${callName}! Ada yang ingin dibahas hari ini?`;
+            : tod === 'MALAM'
+              ? `Sudah malam, ${callName}. Ada perlu apa?`
+              : profile.greetingLocal || `Halo lagi, ${callName}! Ada kabar apa hari ini?`;
         const returnExpr = isHostile
           ? validNpcId === 'datuak_rajo_mudo'
             ? 'stern'
@@ -2069,26 +2123,18 @@ export class UIScene extends Phaser.Scene {
           },
         ];
       }
-      socialState.markMet(validNpcId);
-      questState.recordNpcMet(validNpcId);
-      const completedMq = questState.evaluateMainQuestTriggers({
-        day: gameState.day,
-        cultureCount: gameState.unlockedCultureIds.length,
-      });
-      if (completedMq) {
-        const mqRel = applyMainQuestRewards(completedMq);
-        const suffix = mqRel.length > 0 ? ` (${mqRel.join(', ')})` : '';
-        this.showToast(`Misi Utama Selesai: ${completedMq.title}!${suffix}`, '#86efac');
+      const quest = questState.getActiveMainQuest(gameState.day);
+      if (quest?.targetNpcIds?.includes(validNpcId) && (quest.triggerType === 'talk_npc' || quest.triggerType === 'meet_group')) {
+        const story = this.getQuestDialogue(quest.id, validNpcId);
+        if (story) this.dialogLines.push({ speaker: profile?.name ?? payload.speaker, text: story, side: 'right', expression: 'neutral' });
       }
-      const doneSideQuests = questState.evaluateSideQuestTriggers({
-        day: gameState.day,
-        getFriendship: (id) => socialState.getState(id).friendship,
-        talkedNpcId: validNpcId,
-      });
-      for (const sq of doneSideQuests) {
-        const extras = applySideQuestRewards(sq);
-        const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
-        this.showToast(`Tugas Selesai: ${sq.title}!${suffix}`, '#fde047');
+      if (validNpcId === 'datuak_rajo_mudo' && quest?.triggerType === 'epilog') {
+        this.dialogLines.push({ speaker: 'Datuak Rajo Mudo', text: questState.getEndingSummary(gameState.unlockedCultureIds.length, Object.values(socialState.getAllStates()).reduce((sum, npc) => sum + npc.friendship, 0)), side: 'right', expression: 'happy' });
+        payload.onConfirm = () => {
+          const done = questState.evaluateMainQuestTriggers({ day: gameState.day, storyEvent: 'epilog' });
+          if (done) { applyMainQuestRewards(done); this.showToast(`Misi utama selesai: ${done.title}`, '#86efac'); }
+        };
+        payload.confirmLabel = 'Selesaikan perjalanan';
       }
       this.registry.set('activeDialogNpcId', validNpcId);
       audioEngine.setFootsteps(false);
@@ -2105,7 +2151,7 @@ export class UIScene extends Phaser.Scene {
       this.refreshDialogSocialHeader();
       chatOverlay.open({
         npcId: validNpcId,
-        npcName: profile?.name ?? payload.speaker,
+        npcName: hasKnownIdentity(validNpcId) ? profile?.name ?? payload.speaker : 'Warga Nagari',
         canvas: this.game.canvas,
         logicalBounds: NPC_DIALOG_DOCK_BOUNDS,
         chips: this.buildNpcDockChips(),
@@ -2134,12 +2180,49 @@ export class UIScene extends Phaser.Scene {
     this.syncModalRegistry();
   }
 
+  private recordDialogProgress(): void {
+    const npcId = this.currentDialogNpcId;
+    if (!npcId) return;
+    if (!hasKnownIdentity(npcId) && this.dialogLineIndex >= 1) socialState.markMet(npcId);
+    if (!hasKnownIdentity(npcId)) return;
+    questState.recordNpcMet(npcId);
+    if (this.dialogLineIndex < this.dialogLines.length - 1) return;
+    const day = gameState.day;
+    const quest = questState.getActiveMainQuest(day);
+    const mq = quest?.targetNpcIds?.includes(npcId) && this.getQuestDialogue(quest.id, npcId)
+      ? questState.evaluateMainQuestTriggers({ day, talkedNpcId: npcId }) : null;
+    if (mq) {
+      applyMainQuestRewards(mq);
+      this.showToast(`Misi utama selesai: ${mq.title}`, '#86efac');
+    }
+    for (const sq of questState.evaluateSideQuestTriggers({
+      day, talkedNpcId: npcId, getFriendship: (id) => socialState.getState(id).friendship,
+    })) {
+      this.showToast(`Lapor tugas: ${sq.title}`, '#fde047');
+    }
+  }
+
+  private getQuestDialogue(id: string, npcId: string): string | undefined {
+    const lines: Record<string, string> = {
+      mq_01_pulang_ka_nagari: npcId === 'anduang_ros' ? 'Ijal, rumah ini juga rumahmu. Besok temui Mak Sati di Surau.' : 'Selamat pulang, Ijal. Belajarlah mengenal nagari dan dengarkan Anduang.',
+      mq_02_anak_surau: 'Di Surau, kita belajar menjaga waktu, sopan santun dan tanggung jawab. Kembali sebelum terlalu malam.',
+      mq_03_kawan_baru: 'Kalau senggang sore nanti, datang ke lapangan. Kita bisa main bersama.',
+      mq_04_kato_nan_ampek: 'Cara berbicara dengan orang tua berbeda dengan teman sebaya. Biasakan menyapa dan meminta izin dengan sopan.',
+      mq_11_kabar_datuak: 'Alek Nagari akan berlangsung setelah seluruh persiapan selesai, paling cepat hari ke-30. Bantu warga mulai sekarang.',
+      mq_14_gotong_royong: 'Untuk Alek, kita bekerja bersama. Aku akan mengurus bagianku. Jangan lupa bantu warga lainnya.',
+      mq_15_amanah_datuak: 'Datuak percayakan persiapan berikutnya kepadamu, Ijal. Latihan kesenian dan pahami adat sebelum hari Alek.',
+      mq_18_malam_menjelang_alek: 'Esok kita sambut Alek. Ingat bukan kemenangan yang utama, melainkan cara kau menghargai orang lain.',
+    };
+    return lines[id];
+  }
+
   private advanceDialogLine(): void {
     if (!this.currentDialog || this.dialogInAiChat) return;
     if (this.dialogLineIndex >= this.dialogLines.length - 1) return;
     this.dialogLineIndex += 1;
     this.dialogRequestSeq += 1;
     this.renderDialogLine(this.dialogRequestSeq);
+    this.recordDialogProgress();
     if (this.currentDialogNpcId) {
       this.syncNpcDockChips();
     }
@@ -2147,6 +2230,7 @@ export class UIScene extends Phaser.Scene {
 
   private confirmDialogActionNow(): void {
     if (!this.currentDialog) return;
+    this.recordDialogProgress();
     const dlg = this.currentDialog;
     this.teardownDialogVisuals();
     this.syncModalRegistry();
@@ -2167,11 +2251,12 @@ export class UIScene extends Phaser.Scene {
 
     this.stopThinkingIndicator();
     this.stopTypewriter();
-    this.dialogSpeakerText.setText(line.speaker);
+    this.dialogSpeakerText.setText(isNpcMode && line.speaker !== 'Rizal' && !hasKnownIdentity(this.currentDialogNpcId!) ? '???' : line.speaker);
     this.updateSpeakerTagWidth();
     this.applyDialogBodyFormatting(line.text);
     this.dialogBodyText.setColor('#f7ecd2');
     this.dialogBodyText.setText(line.text);
+    payload.onLine?.(this.dialogLineIndex);
     this.dialogTypewriterFullText = line.text;
 
     if (total > 1 && !this.dialogInAiChat) {
@@ -2244,11 +2329,18 @@ export class UIScene extends Phaser.Scene {
   private async handleDialogChatSubmit(playerMessage: string): Promise<void> {
     const npcId = this.currentDialogNpcId;
     if (!this.currentDialog || !npcId || this.dialogChatBusy) return;
+    if (!hasKnownIdentity(npcId)) {
+      this.advanceDialogLine();
+      return;
+    }
     const profile = getNpcProfile(npcId);
     if (!profile) return;
 
     const sanitized = playerMessage.trim();
     if (!sanitized) return;
+    if (!profile.sukuHidden && /\bsuku\b|\bmarga\b/i.test(sanitized) && /\b(apa|apo|mana|apakah)\b/i.test(sanitized)) {
+      socialState.revealSuku(npcId);
+    }
 
     // Seed sessionHistory with the NPC's currently shown line on first AI turn
     if (!this.dialogInAiChat) {
@@ -2324,6 +2416,7 @@ export class UIScene extends Phaser.Scene {
     this.syncNpcDockChips(updatedState);
 
     const replyText = res.reply?.trim() || '...';
+    socialState.rememberConversation(npcId, sanitized, replyText);
     this.dialogSessionHistory.push(
       { role: 'user', content: sanitized },
       { role: 'assistant', content: replyText }
@@ -2369,7 +2462,7 @@ export class UIScene extends Phaser.Scene {
 
     // Floating damage pop-ups right above/beside the NPC portrait
     let popupIdx = 0;
-    const scoreDelta = typeof res.scoreDelta === 'number' ? res.scoreDelta : 0;
+    const scoreDelta = isFamilyNpc(npcId) ? 0 : updatedState.friendship - currentSnapshot.friendship;
     if (scoreDelta > 0) {
       this.spawnDialogDamagePopup(formatSignedDelta(scoreDelta), 'pos', popupIdx++);
     } else if (scoreDelta < 0) {
@@ -2383,7 +2476,7 @@ export class UIScene extends Phaser.Scene {
       this.spawnDialogDamagePopup(label, 'neg', popupIdx++);
     }
 
-    const affDelta = typeof res.affectionDelta === 'number' ? res.affectionDelta : 0;
+    const affDelta = isFamilyNpc(npcId) ? 0 : updatedState.affection - currentSnapshot.affection;
     if (!twistTriggered && affDelta !== 0) {
       this.spawnDialogDamagePopup(
         `${formatSignedDelta(affDelta)} ♥`,
@@ -2481,6 +2574,7 @@ export class UIScene extends Phaser.Scene {
       return;
     }
 
+    if (confirmed) this.recordDialogProgress();
     this.teardownDialogVisuals();
     this.syncModalRegistry();
 
@@ -2899,13 +2993,11 @@ export class UIScene extends Phaser.Scene {
     audioEngine.sfxInteract();
 
     if (result.verdict === 'PASS') {
-      const delta = result.friendshipDelta > 0 ? result.friendshipDelta : 3.0;
       const updated = socialState.applyServerUpdate('datuak_rajo_mudo', {
-        scoreDelta: delta,
         memoryWorthy: `Menjawab Carito Subuh Hari ${state.day} (${state.entry.title}) dengan baik.`,
       });
       this.refreshDialogSocialHeader(updated, result.llmMode);
-      this.spawnDialogDamagePopup(formatSignedDelta(delta), 'pos', 0);
+      if (!questState.isCaritoDoneForDay(state.day)) questState.addReputation(3);
 
       const expr = resolveNpcExpression('datuak_rajo_mudo', result.expression ?? 'proud');
       this.enterCaritoResolvedPhase(result.feedback, expr, 'bounce');
@@ -2913,12 +3005,10 @@ export class UIScene extends Phaser.Scene {
     }
 
     if (result.verdict === 'PARTIAL') {
-      const delta = result.friendshipDelta > 0 ? result.friendshipDelta : 1.0;
       const updated = socialState.applyServerUpdate('datuak_rajo_mudo', {
-        scoreDelta: delta,
+        memoryWorthy: `Datuak meluruskan pemahaman adat Rizal pada Carito Subuh hari ${state.day}.`,
       });
       this.refreshDialogSocialHeader(updated, result.llmMode);
-      this.spawnDialogDamagePopup(formatSignedDelta(delta), 'pos', 0);
 
       const expr = resolveNpcExpression('datuak_rajo_mudo', result.expression ?? 'happy');
       this.enterCaritoResolvedPhase(result.feedback, expr, 'bounce');
@@ -3240,6 +3330,7 @@ export class UIScene extends Phaser.Scene {
     // Location & Time
     const loc: LocationName = gameState.location;
     this.locationText.setText(loc);
+    audioEngine.syncNagariBgm(gameState.timeOfDay);
     const storyLocked = isStoryClockLocked(gameState);
     const lockTag = storyLocked ? ' [JEDA]' : '';
     this.dayTimeText.setText(
@@ -3275,7 +3366,14 @@ export class UIScene extends Phaser.Scene {
         const canDo = questState.canWorkOnMainQuest(next, gameState.day);
         lines.push({ text: `${next.chapterTitle}`, color: '#ffd875' });
         lines.push({ text: `${next.order}. ${next.title}`, color: canDo ? '#ffffff' : '#cbb28c' });
-        lines.push({ text: next.objective.slice(0, 68), color: '#e8d5b5' });
+        const objective = next.objective.replace(
+          /\b(?:Mak Sati|Mak Darman|Tek Yanti|Niniak Nur|Uni Rahmi|Uni Fitri|Uda Hendra|Farel|Rehan|Bagas|Diki|Nisa|Aulia)\b/g,
+          (name) => {
+            const id = resolveCharacterIdFromSpeaker(name);
+            return id && !hasKnownIdentity(id) ? 'warga nagari' : name;
+          }
+        );
+        lines.push({ text: objective.slice(0, 68), color: '#e8d5b5' });
         lines.push({
           text: canDo
             ? 'Status: Aktif hari ini'
@@ -3299,7 +3397,8 @@ export class UIScene extends Phaser.Scene {
         lines.push({ text: 'Naikkan kedekatan warga untuk membuka tugas baru.', color: '#cbb28c' });
       } else {
         avail.slice(0, 5).forEach((sq) => {
-          lines.push({ text: `• ${sq.title} (${sq.benefitLabel})`, color: '#e8d5b5' });
+          const status = questState.getSideQuestStatus(sq.id);
+          lines.push({ text: `${status === 'READY' ? 'Lapor' : status === 'ACTIVE' ? 'Aktif' : 'Tawaran'}: ${sq.title}`, color: '#e8d5b5' });
         });
       }
     } else if (this.journalTab === 'agenda') {
@@ -3310,7 +3409,8 @@ export class UIScene extends Phaser.Scene {
       });
       lines.push({
         text: FREE_DAYS.has(gameState.day)
-          ? 'Hari Bebas: Eksplorasi & relasi warga.'
+          && !questState.getActiveMainQuest(gameState.day)
+          ? 'Hari Bebas: Eksplorasi dan relasi warga.'
           : 'Hari Misi: Cek tab Main Quest.',
         color: '#86efac',
       });

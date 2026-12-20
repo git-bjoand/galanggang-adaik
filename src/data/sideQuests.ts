@@ -10,7 +10,7 @@ export interface SideQuestDef {
   minDay: number;
   minFriendship: number;
   requiredMainQuestId?: string;
-  completionAction: 'talk_npc' | 'activity_done' | 'paddy_sell' | 'culture_unlock';
+  completionAction: 'talk_npc' | 'activity_done' | 'paddy_sell' | 'culture_unlock' | 'delivery' | 'find_item';
   targetActivityId?: ActivityId;
   rewardMoney?: number;
   rewardMakanan?: number;
@@ -39,9 +39,9 @@ export const SIDE_QUESTS: readonly SideQuestDef[] = [
   },
   {
     id: 'sq_diki_layangan',
-    npcId: 'diki',
-    title: 'Mencari Layangan Tersangkut',
-    description: 'Main Malandik bersama Diki untuk melatih tarik-ulur benang.',
+    npcId: 'rehan',
+    title: 'Latihan Lenggok Layangan',
+    description: 'Main Malandik bersama Rehan untuk melatih lenggok layangan.',
     benefitLabel: 'Kedekatan & latihan Malandik',
     minDay: 3,
     minFriendship: 5,
@@ -52,9 +52,9 @@ export const SIDE_QUESTS: readonly SideQuestDef[] = [
   },
   {
     id: 'sq_rehan_sipak',
-    npcId: 'rehan',
+    npcId: 'diki',
     title: 'Tantangan Sipak Tekong',
-    description: 'Terima tantangan Sipak Tekong Rehan di Lapangan Tengah.',
+    description: 'Terima tantangan Sipak Tekong Diki di Lapangan Tengah.',
     benefitLabel: 'Kedekatan geng Surau',
     minDay: 3,
     minFriendship: 5,
@@ -79,11 +79,11 @@ export const SIDE_QUESTS: readonly SideQuestDef[] = [
     id: 'sq_tekyanti_antar',
     npcId: 'tek_yanti',
     title: 'Mengantar Pesanan Makanan',
-    description: 'Bantu Tek Yanti mengantar pesanan hangat ke warga nagari.',
+    description: 'Antar bungkusan Nasi Kapau ini ke Uni Fitri, lalu kembali ke Lapau.',
     benefitLabel: 'Uang & makanan Lapau',
     minDay: 3,
     minFriendship: 10,
-    completionAction: 'talk_npc',
+    completionAction: 'delivery',
     rewardMoney: 1500,
     rewardMakanan: 1,
     rewardFriendship: 5,
@@ -115,11 +115,11 @@ export const SIDE_QUESTS: readonly SideQuestDef[] = [
     id: 'sq_intan_barang',
     npcId: 'intan',
     title: 'Mencari Barang Hilang',
-    description: 'Bantu Intan mencari aksesoris yang terjatuh di sekitar kampung.',
+    description: 'Cari jepit rambut Intan di dekat bangku Lapangan Tengah, lalu kembalikan.',
     benefitLabel: 'Kedekatan Intan',
     minDay: 6,
     minFriendship: 20,
-    completionAction: 'talk_npc',
+    completionAction: 'find_item',
     rewardFriendship: 10,
     rewardMoney: 500,
   },

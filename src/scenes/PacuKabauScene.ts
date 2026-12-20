@@ -1454,7 +1454,7 @@ export class PacuKabauScene extends Phaser.Scene {
       : `Pacu Kabau selesai di belakang Pak Darman (${cleanSec} dtk).`;
 
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.game.events.emit('outdoor:minigame-done', {
       game: 'pacu_kabau',
@@ -1467,7 +1467,7 @@ export class PacuKabauScene extends Phaser.Scene {
 
   private cancelToNagari(): void {
     audioEngine.sfxInteract();
-    audioEngine.startBgm('nagari');
+    audioEngine.startNagariBgm(gameState.timeOfDay);
     this.game.events.emit('ui:set-hud-visible', true);
     this.scene.resume('OutdoorScene');
     this.scene.stop();

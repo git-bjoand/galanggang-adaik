@@ -9,6 +9,7 @@ import { getCaritoForDay } from '../data/caritoSubuh';
 import { DayAtmosphereOverlay } from '../ui/DayAtmosphereOverlay';
 import { getNpcLocation } from '../data/npcSchedules';
 import { questState } from '../state/QuestState';
+import { hasKnownIdentity } from '../state/SocialState';
 import type { NpcId } from '../data/npcProfiles';
 import type { PaddyState } from '../state/GameState';
 
@@ -92,6 +93,9 @@ export class SurauScene extends Phaser.Scene {
 
   init(data?: SurauInitData): void {
     this.wakeReason = data?.wakeReason;
+    // Clear Phaser's cached scene start data so subsequent normal entries to SurauScene
+    // never replay a stale `midnight_passout` wakeReason.
+    this.sys.settings.data = {};
   }
 
   create(): void {
@@ -122,7 +126,7 @@ export class SurauScene extends Phaser.Scene {
       this.cameras.main.fadeIn(300, 12, 9, 8);
     }
 
-    this.physics.world.setBounds(nx(0.03), ny(0.31), nx(0.94), ny(0.49));
+    this.physics.world.setBounds(nx(0.03), ny(0.31), nx(0.94), ny(0.435));
     this.walls = this.physics.add.staticGroup();
 
     this.buildInteriorMapAndColliders();
@@ -184,8 +188,8 @@ export class SurauScene extends Phaser.Scene {
     this.addStaticCollider(0, 0, ROOM_W, ny(0.31));
     this.addStaticCollider(0, 0, nx(0.03), ROOM_H);
     this.addStaticCollider(nx(0.97), 0, nx(0.03), ROOM_H);
-    this.addStaticCollider(0, ny(0.725), nx(0.445), ny(0.275));
-    this.addStaticCollider(nx(0.555), ny(0.725), ROOM_W - nx(0.555), ny(0.275));
+    this.addStaticCollider(0, ny(0.716), nx(0.445), ny(0.284));
+    this.addStaticCollider(nx(0.555), ny(0.716), ROOM_W - nx(0.555), ny(0.284));
 
     // Top-left & top-right bookshelves + rehal stands
     this.addStaticCollider(nx(0.07), ny(0.28), nx(0.17), ny(0.105));
@@ -194,11 +198,28 @@ export class SurauScene extends Phaser.Scene {
     // Center mimbar base
     this.addStaticCollider(nx(0.46), ny(0.29), nx(0.08), ny(0.04));
 
-    // 4 interior wooden pillars (foot-only colliders)
-    this.addStaticCollider(nx(0.265), ny(0.375), nx(0.03), ny(0.04));
-    this.addStaticCollider(nx(0.705), ny(0.375), nx(0.03), ny(0.04));
-    this.addStaticCollider(nx(0.26), ny(0.675), nx(0.035), ny(0.04));
-    this.addStaticCollider(nx(0.705), ny(0.675), nx(0.035), ny(0.04));
+    // 4 interior wooden pillars (exact base colliders + shaft occluders so Rizal walks behind pillars)
+    this.addStaticCollider(nx(0.266), ny(0.375), nx(0.034), ny(0.042));
+    this.addStaticCollider(nx(0.700), ny(0.375), nx(0.034), ny(0.042));
+    this.addStaticCollider(nx(0.258), ny(0.678), nx(0.038), ny(0.038));
+    this.addStaticCollider(nx(0.704), ny(0.678), nx(0.038), ny(0.038));
+
+    const occluders: Array<{ cx: number; cy: number; cw: number; ch: number; depth: number }> = [
+      { cx: 216, cy: 100, cw: 19, ch: 188, depth: ny(0.412) },
+      { cx: 565, cy: 100, cw: 19, ch: 188, depth: ny(0.412) },
+      { cx: 211, cy: 329, cw: 20, ch: 183, depth: ny(0.725) },
+      { cx: 569, cy: 329, cw: 20, ch: 183, depth: ny(0.725) },
+      // Front cutaway wall + doorway header/pillars render in front of Rizal near the exit
+      { cx: 0, cy: 509, cw: 800, ch: 193, depth: ROOM_H },
+    ];
+    for (const p of occluders) {
+      this.add
+        .image(0, 0, 'interior-surau')
+        .setOrigin(0, 0)
+        .setDisplaySize(ROOM_W, ROOM_H)
+        .setCrop(p.cx, p.cy, p.cw, p.ch)
+        .setDepth(p.depth);
+    }
   }
 
   private createSparkle(x: number, y: number): void {
@@ -277,7 +298,7 @@ export class SurauScene extends Phaser.Scene {
     // 4. Exit door (bottom-center wooden door)
     const cx = ROOM_W / 2;
     this.add
-      .text(cx, ny(0.72), '▼ KELUAR', {
+      .text(cx, ny(0.738), '▼ KELUAR', {
         fontFamily: 'monospace',
         fontSize: '6.5px',
         color: '#ffe082',
@@ -285,14 +306,14 @@ export class SurauScene extends Phaser.Scene {
         strokeThickness: 2,
       })
       .setOrigin(0.5)
-      .setDepth(10);
+      .setDepth(270);
 
     this.hotspots.push({
       id: 'exit',
       label: 'Keluar ke Halaman Surau',
       x: cx,
-      y: ny(0.755),
-      radius: 22,
+      y: ny(0.745),
+      radius: 26,
       promptY: ny(0.64),
     });
   }
@@ -443,7 +464,8 @@ export class SurauScene extends Phaser.Scene {
     this.player.anims.timeScale = sprinting ? 1.25 : 1.0;
 
     for (const npc of this.npcs) {
-      const present = getNpcLocation(npc.id as NpcId, gameState.timeOfDay) === 'surau';
+      const present =
+        getNpcLocation(npc.id as NpcId, gameState.timeOfDay, gameState.minuteOfDay) === 'surau';
       npc.sprite.setVisible(present);
       if (!present) npc.label.setVisible(false);
     }
@@ -456,8 +478,10 @@ export class SurauScene extends Phaser.Scene {
       } else {
         this.facing = vy < 0 ? 'up' : 'down';
       }
-      this.player.anims.play(`rizal-walk-${this.facing}`, true);
-      if (sprinting) {
+      const blocked = (vx === 0 || (vx < 0 ? body.blocked.left : body.blocked.right)) &&
+        (vy === 0 || (vy < 0 ? body.blocked.up : body.blocked.down));
+      this.player.anims.play(`rizal-${blocked ? 'idle' : 'walk'}-${this.facing}`, true);
+      if (sprinting && !blocked) {
         gameState.consumeStamina((delta / 1000) * 10);
       }
     } else {
@@ -474,11 +498,11 @@ export class SurauScene extends Phaser.Scene {
         continue;
       }
       const dist = Phaser.Math.Distance.Between(this.player.x, this.player.y, npc.x, npc.y);
-      npc.label.setVisible(dist <= 56);
+      npc.label.setVisible(hasKnownIdentity(npc.id) && dist <= 56);
     }
 
     // Step-out exit check at bottom-center wooden door
-    if (this.player.y > ny(0.75) && Math.abs(this.player.x - ROOM_W / 2) < 18 && vy > 0) {
+    if (this.player.y > ny(0.738) && Math.abs(this.player.x - ROOM_W / 2) < 18 && vy > 0) {
       this.exitToOutdoor();
       return;
     }
@@ -487,7 +511,10 @@ export class SurauScene extends Phaser.Scene {
     let best: SurauHotspot | null = null;
     let bestDist = Infinity;
     for (const h of this.hotspots) {
-      if (h.npcId && getNpcLocation(h.npcId as NpcId, gameState.timeOfDay) !== 'surau') {
+      if (
+        h.npcId &&
+        getNpcLocation(h.npcId as NpcId, gameState.timeOfDay, gameState.minuteOfDay) !== 'surau'
+      ) {
         continue;
       }
       const d = Phaser.Math.Distance.Between(this.player.x, this.player.y, h.x, h.y);
@@ -499,10 +526,11 @@ export class SurauScene extends Phaser.Scene {
     this.nearestHotspot = best;
 
     if (best) {
-      const label = best.getLabel ? best.getLabel() : best.label;
+      const label = best.npcId && !hasKnownIdentity(best.npcId) ? 'Berkenalan' : best.getLabel ? best.getLabel() : best.label;
       this.promptText.setText(`[E] ${label}`);
       this.promptBg.setSize(Math.round(this.promptText.width + 14), 18);
-      const px = Math.round(Phaser.Math.Clamp(best.x, 74, ROOM_W - 74));
+      const margin = Math.min(ROOM_W / 2, this.promptText.width / 2 + 9);
+      const px = Math.round(Phaser.Math.Clamp(best.x, margin, ROOM_W - margin));
       const py = Math.round(best.promptY ?? Math.max(14, best.y - 46));
       this.promptBox.setPosition(px, py);
       this.promptBox.setVisible(true);
@@ -902,6 +930,10 @@ export class SurauScene extends Phaser.Scene {
         : 'Malam berlalu... Azan Subuh berkumandang di Nagari...';
       this.setCutsceneCaption(stage1Text, cy);
 
+      if (gameState.day > 7 && gameState.day % 7 !== 1) {
+        this.scheduleCutscene(950, () => this.finishSubuhCutscene());
+        return;
+      }
       // Hold black screen briefly before Kedipan 1
       this.scheduleCutscene(1400, () => this.runBlink1Stage());
     };

@@ -24,6 +24,7 @@ import { getDayAtmosphere } from '../src/data/dayAtmosphere';
 import { getFriendshipBehaviorTier, socialState } from '../src/state/SocialState';
 import { ALL_NPC_IDS, getNpcLocation, getNpcsAtLocation } from '../src/data/npcSchedules';
 import { MAIN_QUESTS } from '../src/data/mainQuests';
+import { LANDIK_CURVES, landikPoint, landikStartQuality, landikAccuracy } from '../src/data/landikLogic';
 import { SIDE_QUESTS } from '../src/data/sideQuests';
 import {
   createShuffledKoaDeck,
@@ -801,6 +802,8 @@ runTest('assets/anim & spritesheets: valid PNG dimensions match PreloadScene fra
     { rel: 'public/assets/anim/marawa-right.png', width: 36 * 8, height: 80 },
     { rel: 'public/assets/anim/waterwheel.png', width: 84 * 8, height: 84 },
     { rel: 'public/assets/anim/waterfall.png', width: 44 * 4, height: 56 },
+    { rel: 'public/assets/silat/rizal-silat-sheet.png', width: 96 * 6, height: 112 },
+    { rel: 'public/assets/silat/mak-sati-silat-sheet.png', width: 96 * 6, height: 112 },
   ];
 
   for (const spec of expectedSheets) {
@@ -1072,15 +1075,22 @@ runTest('Fase 1 UI hygiene: no player-facing AI labels or Nadya Tanya Suku spoil
   assert.equal(socialState.getAttitudeTier(-0.6).id, 'cold');
   assert.equal(socialState.getAttitudeTier(-30).id, 'hostile');
   socialState.resetAll();
+  assert.equal(socialState.applyActivityBonus('uni_rahmi', 5).hasMet, false);
+  assert.equal(socialState.applyGreetLocal('uni_rahmi', 'REPLIED').scoreDelta, 0);
+  socialState.markMet('uni_rahmi');
   socialState.applyServerUpdate('uni_rahmi', { friendship: -0.6, dailyGain: 6 });
   const afterActivity = socialState.applyActivityBonus(
     'uni_rahmi',
     5.0,
     'Selesai latihan Tari Gelombang.',
-    true,
+    false,
   );
-  assert.equal(afterActivity.friendship, 4.4, 'Activity bonus must bypass daily chat cap');
+  assert.equal(afterActivity.friendship, -0.6, 'Repeatable activities cannot bypass daily cap');
   assert.equal(afterActivity.memories.includes('Selesai latihan Tari Gelombang.'), true);
+  assert.equal(socialState.applyServerUpdate('anduang_ros', { friendship: -30, memoryWorthy: 'Rizal meminta maaf.' }).friendship, 0);
+  assert.ok(socialState.getState('anduang_ros').memories.includes('Rizal meminta maaf.'));
+  socialState.rememberConversation('uni_rahmi', 'Halo', 'Halo, Zal');
+  assert.equal(socialState.getState('uni_rahmi').recentTurns?.length, 2);
   socialState.resetAll();
 });
 
@@ -1096,6 +1106,19 @@ runTest('Fase 2 NPC schedules: all 17 NPCs uniquely assigned per phase, Tek Yant
       }
     }
     assert.equal(seen.size, 17, `Expected all 17 NPCs scheduled at ${tod}`);
+  }
+  assert.equal(getNpcLocation('mak_sati', 'MALAM', 18 * 60 + 30), 'outdoor', 'Mak Sati at Surau at 18:30');
+  assert.equal(getNpcLocation('mak_sati', 'MALAM', 19 * 60 + 59), 'outdoor', 'Mak Sati at Surau until 19:59');
+  assert.equal(getNpcLocation('mak_sati', 'MALAM', 20 * 60), 'lapau', 'Mak Sati moves to Lapau at 20:00');
+  for (const minute of [18 * 60 + 30, 20 * 60]) {
+    const seen = new Set<string>();
+    for (const loc of ['outdoor', 'rumah_gadang', 'surau', 'lapau'] as const) {
+      for (const npcId of getNpcsAtLocation(loc, 'MALAM', minute)) {
+        assert.equal(seen.has(npcId), false, `NPC ${npcId} duplicated at minute ${minute}`);
+        seen.add(npcId);
+      }
+    }
+    assert.equal(seen.size, 17, `Expected all 17 NPCs scheduled at minute ${minute}`);
   }
 });
 
@@ -1114,13 +1137,15 @@ runTest('Fase 3 30-day Main Quests (20), Side Quests (14), anti-speedrun & Carit
   // Cannot complete MQ2 on the same day after finishing MQ1
   qs.recordNpcMet('datuak_rajo_mudo');
   qs.recordNpcMet('anduang_ros');
-  const q1 = qs.evaluateMainQuestTriggers({ day: 1 });
+  assert.equal(qs.evaluateMainQuestTriggers({ day: 1 }), null, 'Old introductions are not quest dialogue');
+  qs.evaluateMainQuestTriggers({ day: 1, talkedNpcId: 'datuak_rajo_mudo' });
+  const q1 = qs.evaluateMainQuestTriggers({ day: 1, talkedNpcId: 'anduang_ros' });
   assert.equal(q1?.id, 'mq_01_pulang_ka_nagari');
   assert.equal(qs.getActiveMainQuest(1), null, 'Max 1 main quest per day enforced');
 
   // Delay test: complete MQ2 on Day 8 -> MQ3 cannot open until Day 9
   qs.recordNpcMet('mak_sati');
-  const q2 = qs.evaluateMainQuestTriggers({ day: 8 });
+  const q2 = qs.evaluateMainQuestTriggers({ day: 8, talkedNpcId: 'mak_sati' });
   assert.equal(q2?.id, 'mq_02_anak_surau');
   assert.equal(qs.getUnlockDayForQuest(MAIN_QUESTS[2]), 9, 'Next quest waits until day 9 after completing day 8');
   assert.equal(qs.getActiveMainQuest(8), null);
@@ -1129,9 +1154,35 @@ runTest('Fase 3 30-day Main Quests (20), Side Quests (14), anti-speedrun & Carit
   // Alek Nagari never unlocks before Day 30
   const alek = MAIN_QUESTS.find((q) => q.id === 'mq_19_hari_alek_nagari')!;
   assert.ok(qs.getUnlockDayForQuest(alek) >= 30);
+  assert.equal(qs.acceptSideQuest('sq_diki_layangan', 9, () => 100), false);
+  qs.recordNpcMet('rehan');
+  assert.equal(qs.evaluateSideQuestTriggers({ day: 9, getFriendship: () => 100, completedActivityId: 'landik' }).length, 0);
+  assert.equal(qs.acceptSideQuest('sq_diki_layangan', 9, () => 100), true);
+  assert.equal(qs.evaluateSideQuestTriggers({ day: 9, getFriendship: () => 100, completedActivityId: 'landik' }).length, 1);
+  assert.equal(qs.getSideQuestStatus('sq_diki_layangan'), 'READY');
+  assert.ok(qs.completeSideQuest('sq_diki_layangan'));
+  assert.equal(qs.completeSideQuest('sq_diki_layangan'), null);
 
   // Ending summary works safely
   assert.ok(qs.getEndingSummary(5, 200).length > 10);
+});
+
+runTest('Malandik timing and tracking, first harvest persists across reload', () => {
+  assert.deepEqual(landikPoint(LANDIK_CURVES[0], 0), LANDIK_CURVES[0][0]);
+  assert.deepEqual(landikPoint(LANDIK_CURVES[0], 1), LANDIK_CURVES[0][3]);
+  assert.equal(landikStartQuality(0, 0), 1);
+  assert.equal(landikStartQuality(-500, 0), 0);
+  assert.equal(landikStartQuality(0, 40), 0);
+  assert.equal(landikAccuracy(1, 2600, 2600), 100);
+  assert.equal(landikAccuracy(0, 2600, 2600), 0);
+  const storage = new MemoryStorage();
+  const state = new GameStateManager(storage);
+  state.setPaddyState('READY_TO_HARVEST');
+  assert.equal(state.harvestPaddy(), 'first');
+  const reloaded = new GameStateManager(storage);
+  reloaded.setPaddyState('READY_TO_HARVEST');
+  assert.equal(reloaded.harvestPaddy(), 'regular');
+  assert.equal(reloaded.inventory.gabah, 2);
 });
 
 runTest('assets/heroes: all 6 Minangkabau hero portrait photos exist', () => {

@@ -68,7 +68,7 @@ const IDLE_MIN_MS = 2500;
 const IDLE_MAX_MS = 5500;
 const GLANCE_MIN_MS = 1400;
 const GLANCE_MAX_MS = 2800;
-const NODE_REACH_DIST = 6;
+const NODE_REACH_DIST = 1;
 const FINAL_REACH_DIST = 10;
 const STUCK_NODE_TIMEOUT_MS = 6000;
 
@@ -208,8 +208,8 @@ export const OUTDOOR_NPC_SCHEDULES: Readonly<Record<NpcId, NpcScheduleMap>> = {
   },
   rehan: {
     PAGI: OUTDOOR_ACTIVITY_ZONES.rumah2,
-    SIANG: OUTDOOR_ACTIVITY_ZONES.lapangan,
-    SORE: OUTDOOR_ACTIVITY_ZONES.lapangan,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.lapanganEast,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapanganEast,
     MALAM: OUTDOOR_ACTIVITY_ZONES.surau,
   },
   mak_darman: {
@@ -220,8 +220,8 @@ export const OUTDOOR_NPC_SCHEDULES: Readonly<Record<NpcId, NpcScheduleMap>> = {
   },
   diki: {
     PAGI: OUTDOOR_ACTIVITY_ZONES.rumah1,
-    SIANG: OUTDOOR_ACTIVITY_ZONES.lapanganEast,
-    SORE: OUTDOOR_ACTIVITY_ZONES.lapanganEast,
+    SIANG: OUTDOOR_ACTIVITY_ZONES.lapangan,
+    SORE: OUTDOOR_ACTIVITY_ZONES.lapangan,
     MALAM: OUTDOOR_ACTIVITY_ZONES.surau,
   },
   mak_sati: {

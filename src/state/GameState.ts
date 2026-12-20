@@ -561,6 +561,20 @@ export class GameStateManager {
     return hadEnough;
   }
 
+  harvestPaddy(): 'first' | 'regular' | null {
+    if (this.data.paddyState !== 'READY_TO_HARVEST' || this.data.stamina < 10) return null;
+    const first = this.data.questFlags.first_harvest_event_completed !== true &&
+      !this.data.completedActivities.includes('nanam_padi') && this.data.inventory.gabah === 0;
+    if (first) this.data.questFlags.first_harvest_event_completed = true;
+    this.data.stamina -= 10;
+    this.data.inventory.gabah += 1;
+    this.data.paddyState = 'IDLE';
+    this.data.paddyGrowthDay = 0;
+    this.save();
+    this.emit();
+    return first ? 'first' : 'regular';
+  }
+
   restoreStamina(amount: number): void {
     if (amount <= 0) return;
     const prev = this.data.stamina;
