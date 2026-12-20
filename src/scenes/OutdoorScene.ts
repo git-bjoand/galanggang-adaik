@@ -186,6 +186,7 @@ const ROOF_PATCHES: RoofPatchSpec[] = [
   { key: 'occluder-tree-plaza', x: 756.5, y: 334, depth: 432 },
   { key: 'occluder-bamboo-left', x: 750, y: 452, depth: 560 },
   { key: 'occluder-bamboo-right', x: 963, y: 455, depth: 562 },
+  { key: 'occluder-coconut-well', x: 678, y: 628, depth: 726 },
 ];
 
 const RIVER_WAYPOINTS: Point[] = [

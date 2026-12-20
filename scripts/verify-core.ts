@@ -911,6 +911,7 @@ runTest('assets/occluders: all occluder PNGs exist, are RGBA, and have transpare
     { name: 'occluder-lapau.png', width: 162, height: 70 },
     { name: 'occluder-bamboo-left.png', width: 50, height: 104 },
     { name: 'occluder-bamboo-right.png', width: 57, height: 106 },
+    { name: 'occluder-coconut-well.png', width: 64, height: 104 },
   ];
 
   for (const spec of specs) {

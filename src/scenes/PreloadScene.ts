@@ -103,6 +103,7 @@ export class PreloadScene extends Phaser.Scene {
     this.load.image('occluder-tree-plaza', 'assets/occluders/occluder-tree-plaza.png');
     this.load.image('occluder-bamboo-left', 'assets/occluders/occluder-bamboo-left.png');
     this.load.image('occluder-bamboo-right', 'assets/occluders/occluder-bamboo-right.png');
+    this.load.image('occluder-coconut-well', 'assets/occluders/occluder-coconut-well.png');
     this.load.json('outdoor-collision', 'assets/maps/outdoor-collision.json');
     this.load.json('tari-beatmap', 'assets/beatmaps/tari-gelombang.json');
     for (const heroId of [
@@ -114,6 +115,9 @@ export class PreloadScene extends Phaser.Scene {
       'hero_sjahrir',
     ]) {
       this.load.image(`culture-${heroId}`, `assets/heroes/${heroId}.jpg`);
+    }
+    for (const cid of ['pakaian_adat', 'carano_sirih', 'alat_musik', 'tonggak_tuo']) {
+      this.load.image(`culture-${cid}`, `assets/culture/${cid}.jpg`);
     }
     this.load.spritesheet('prolog-dodi', 'assets/prolog/dodi-sheet.png', {
       frameWidth: 32,

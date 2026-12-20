@@ -3058,10 +3058,15 @@ export class UIScene extends Phaser.Scene {
 
     if (this.textures.exists(textureKey)) {
       const tex = this.textures.get(textureKey);
+      const useLinearFilter =
+        !showAdatPreview &&
+        (selected.category === 'pahlawan' ||
+          selected.id === 'pakaian_adat' ||
+          selected.id === 'carano_sirih' ||
+          selected.id === 'alat_musik' ||
+          selected.id === 'tonggak_tuo');
       tex.setFilter(
-        selected.category === 'pahlawan'
-          ? Phaser.Textures.FilterMode.LINEAR
-          : Phaser.Textures.FilterMode.NEAREST
+        useLinearFilter ? Phaser.Textures.FilterMode.LINEAR : Phaser.Textures.FilterMode.NEAREST
       );
       this.encycPortrait.setTexture(textureKey);
       this.encycPortrait.setDisplaySize(72, 72);
