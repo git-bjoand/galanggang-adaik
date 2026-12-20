@@ -14,7 +14,7 @@ export class PreloadScene extends Phaser.Scene {
     this.cameras.main.setBackgroundColor('#16100e');
 
     this.add
-      .text(width / 2, height / 2 - 36, 'NAGARI PIXEL: RANAH MINANG', {
+      .text(width / 2, height / 2 - 36, 'GALANGGANG ADAIK: RANAH MINANG', {
         fontFamily: 'monospace',
         fontSize: '16px',
         color: '#f2c14e',
@@ -144,6 +144,14 @@ export class PreloadScene extends Phaser.Scene {
     for (let i = 0; i < 9; i++) {
       this.load.image(`koa_${i}`, `assets/koa/koa_${i}.png`);
     }
+    this.load.image('title-bg', 'assets/title/title-bg.jpg');
+    this.load.image('title-crest', 'assets/title/title-crest.png');
+    this.load.image('title-btn-main', 'assets/title/btn-main.png');
+    this.load.image('title-btn-lanjutkan', 'assets/title/btn-lanjutkan.png');
+    this.load.image('title-btn-mulai-baru', 'assets/title/btn-mulai-baru.png');
+    this.load.image('title-btn-pengaturan', 'assets/title/btn-pengaturan.png');
+    this.load.image('title-btn-pengaturan-bot', 'assets/title/btn-pengaturan-bot.png');
+    this.load.image('title-btn-kredit', 'assets/title/btn-kredit.png');
   }
 
   create(): void {
@@ -152,8 +160,7 @@ export class PreloadScene extends Phaser.Scene {
     this.createPrologAnimations();
     this.createWorldAnimations();
 
-    this.scene.start('OutdoorScene');
-    this.scene.launch('UIScene');
+    this.scene.start('TitleScene');
   }
 
   private createWorldAnimations(): void {

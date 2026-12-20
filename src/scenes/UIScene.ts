@@ -412,6 +412,38 @@ export class UIScene extends Phaser.Scene {
       this.moneyText,
       this.adatBadge,
     ]);
+
+    const menuBtn = this.makeButton(6, 43, 54, 14, '< Menu', 0x3b2217, () => {
+      this.returnToMainMenu();
+    });
+    menuBtn.label.setColor('#ffd875');
+    this.hudRoot.add(menuBtn.container);
+  }
+
+  private returnToMainMenu(): void {
+    audioEngine.setFootsteps(false);
+    chatOverlay.close();
+
+    const gameplayScenes = [
+      'OutdoorScene',
+      'RumahGadangScene',
+      'SurauScene',
+      'LapauScene',
+      'SipakTekongThrowScene',
+      'TariGelombangScene',
+      'PacuKabauScene',
+      'LandikScene',
+      'SilekScene',
+      'KoaScene',
+      'PrologueOverlayScene',
+    ];
+    for (const key of gameplayScenes) {
+      if (this.scene.isActive(key) || this.scene.isPaused(key) || this.scene.isSleeping(key)) {
+        this.scene.stop(key);
+      }
+    }
+    this.scene.start('TitleScene');
+    this.scene.stop('UIScene');
   }
 
   private buildTopRightPanel(): void {

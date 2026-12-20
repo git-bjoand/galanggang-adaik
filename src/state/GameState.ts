@@ -357,6 +357,15 @@ export class GameStateManager {
     this.emit();
   }
 
+  hasSavedProgress(): boolean {
+    if (this.data.day > 1) return true;
+    if (this.data.questFlags.prologue_seen === true) return true;
+    if (this.data.completedActivities.length > 0) return true;
+    if (this.data.unlockedCultureIds.length > 0) return true;
+    if (this.data.minuteOfDay > DAY_START_MINUTE + 10) return true;
+    return false;
+  }
+
   setLocation(location: LocationName): void {
     if (this._location === location) return;
     this._location = location;

@@ -366,6 +366,12 @@ export class QuestStateManager {
     return completed;
   }
 
+  public resetAll(): void {
+    this.data = createDefaults();
+    this.save();
+    this.emit();
+  }
+
   /** Computes ending branch based on relationship, nagari contribution, and cultural knowledge. */
   getEndingSummary(cultureCount: number, totalFriendship: number): string {
     if (this.data.reputation >= 80 && cultureCount >= 7 && totalFriendship >= 300) {

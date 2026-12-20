@@ -1197,6 +1197,35 @@ runTest('KoaLogic & assets/koa: 36-card deck, win detection, discard AI & 9 PNG 
   }
 });
 
+runTest('assets/title & save state detection: home screen assets exist, zero alpha holes, hasSavedProgress works', () => {
+  const titleBg = path.join(ROOT, 'public', 'assets', 'title', 'title-bg.jpg');
+  assert.ok(fs.existsSync(titleBg), 'Missing title asset: title-bg.jpg');
+  const solidPngs = [
+    { file: 'title-crest.png', points: [[344, 108], [240, 108], [448, 108], [344, 160], [618, 46], [656, 52], [700, 62]] },
+    { file: 'btn-main.png', points: [[190, 24], [190, 57], [190, 90]] },
+    { file: 'btn-lanjutkan.png', points: [[190, 24], [190, 57], [190, 90]] },
+    { file: 'btn-mulai-baru.png', points: [[190, 24], [190, 57], [190, 90]] },
+    { file: 'btn-pengaturan.png', points: [[190, 24], [190, 57], [190, 90]] },
+    { file: 'btn-pengaturan-bot.png', points: [[190, 24], [190, 57], [190, 90]] },
+    { file: 'btn-kredit.png', points: [[190, 24], [190, 57], [190, 90]] },
+  ];
+  for (const spec of solidPngs) {
+    const abs = path.join(ROOT, 'public', 'assets', 'title', spec.file);
+    assert.ok(fs.existsSync(abs), `Missing title asset: ${spec.file}`);
+    const { width, rgba } = decodePngRgba(abs);
+    for (const [x, y] of spec.points) {
+      const alpha = rgba[(y * width + x) * 4 + 3];
+      assert.ok(alpha >= 250, `Transparent hole detected in ${spec.file} at (${x},${y}): alpha=${alpha}`);
+    }
+  }
+  const gs = new GameStateManager(new MemoryStorage());
+  assert.equal(gs.hasSavedProgress(), false);
+  gs.setQuestFlag('prologue_seen', true);
+  assert.equal(gs.hasSavedProgress(), true);
+  gs.reset();
+  assert.equal(gs.hasSavedProgress(), false);
+});
+
 // ============================================================================
 // Summary
 // ============================================================================

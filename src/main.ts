@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { BootScene } from './scenes/BootScene';
 import { PreloadScene } from './scenes/PreloadScene';
+import { TitleScene } from './scenes/TitleScene';
 import { OutdoorScene } from './scenes/OutdoorScene';
 import { UIScene } from './scenes/UIScene';
 import { RumahGadangScene } from './scenes/RumahGadangScene';
@@ -52,6 +53,7 @@ const config: Phaser.Types.Core.GameConfig = {
   scene: [
     BootScene,
     PreloadScene,
+    TitleScene,
     OutdoorScene,
     UIScene,
     RumahGadangScene,
